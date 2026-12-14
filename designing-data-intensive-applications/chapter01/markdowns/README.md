@@ -1,12 +1,12 @@
 # Chapter 01 - Trade-Offs in Data Systems Architecture
 
-When building an application, we typically integrate various software systems or services—such as databases and APIs—using application code. As developers, you have many tools available to choose from: different database systems with distinct characteristics, various caching approaches, and more. 
+When building an application, developers typically integrate various software systems or services—such as databases and APIs—using application code. As developers, you have many tools available to choose from: different database systems with distinct characteristics, various caching approaches, and more. 
 
 The critical question is: **How do you reason about trade-offs?** You must determine which tools and approaches are most appropriate for your specific task.
 
 This book serves as a guide to help you make these decisions regarding technology selection and integration. No single approach is fundamentally superior; everything has pros and cons. This chapter compares contrasting concepts, evaluates their trade-offs, and helps you identify which approach best serves the needs of your application.
 
-## Data Intensive vs. Compute Intensive Systems
+## Data-Intensive vs. Compute-Intensive Systems
 
 **Data-Intensive Systems**
 We classify an application as data-intensive if data management is a primary challenge during development. Key concerns typically include:
@@ -20,10 +20,10 @@ We classify an application as compute-intensive if the primary challenge is para
 ## Operational vs. Analytical Systems
 
 **Operational Systems**
-Consist of backend services and data infrastructure where data is created (e.g., serving external users). In these systems, application code reads and modifies data in databases based on user actions.
+Operational systems consist of backend services and data infrastructure where data is created (e.g., serving external users). In these systems, application code reads and modifies data in databases based on user actions.
 
 **Analytical Systems**
-Serve the needs of business analysts and data scientists. They contain a read-only copy of data from operational systems and are optimized for analytics-specific processing.
+Analytical systems serve the needs of business analysts and data scientists. They contain a read-only copy of data from operational systems and are optimized for analytics-specific processing.
 
 **Emerging Roles**
 As these systems have matured, two specialized roles have emerged:
@@ -76,10 +76,10 @@ Outputs from analytical systems are often fed back into operational systems. For
 ### System of Record vs. Derived Data
 
 **System of Record (Source of Truth)**
-Holds the authoritative or canonical version of data. When new data arrives, it is written here first. If a discrepancy exists between systems, the System of Record value is considered correct.
+This holds the authoritative or canonical version of data. When new data arrives, it is written here first. If a discrepancy exists between systems, the System of Record value is considered correct.
 
 **Derived Data**
-The result of existing data from another system being transformed or processed in some way. Because derived data duplicates information, it is technically redundant but essential for high-performance read queries. You can derive multiple datasets from a single source to view the data from different perspectives.
+Data that is derived from existing information in another system through transformation or processing. Because derived data duplicates information, it is technically redundant but essential for high-performance read queries. You can derive multiple datasets from a single source to view the data from different perspectives.
 
 > **Note:** Most databases are just tools; they are not inherently systems of record or derived systems. How you use them determines their role in your architecture.
 
@@ -130,10 +130,22 @@ A system involving several machines communicating via a network is called a **Di
 ### Microservices and Serverless
 
 **Service-Oriented Architecture (SOA)**
-One way to distribute a system is dividing it into clients and servers. The same process can be both a client and a server making requests.
+It is an enterprise software design style where applications are built from independent, reusable software components called **services** that communicate over a network using standardized protocols. Rather than building one giant, tightly integrated system (a monolith), an organization exposes discrete business capabilities such as Process Payment, Verify Inventory, or Check Credit Score as standalone services that any authorized application can invoke. The core components of SOA are:
+
+1.  **Service Provider** - Creates and hosts the service, publishing its capabilities and interface rules so others know how to call it.
+2.  **Service Consumer** - Any application, user interface, or other service that requests and uses the service's functionality.
+3.  **Service Registry / Repository** - A directory where providers publish service descriptions so consumers can discover and connect to them.
+4.  **Enterprise Service Bus (ESB)** - A central communication backbone common in traditional SOA that handles message routing, protocol translation (e.g., XML to JSON), and data transformation between services.
 
 **Microservices**
 Refined from SOA, a microservice has one well-defined purpose, exposes APIs for network access, and is managed by one team. In a pure microservice architecture, each service typically manages its own database.
+
+| Feature | Service-Oriented Architecture | Microservices architecture |
+| :--- | :--- | :--- |
+| Scope | Enterprise-wide; shares services across multiple applications and departments | Application-scoped; independently deployable component of a single product |
+| Granularity | Coarse-grained (e.g., Entire Billing Module) | Fine-grained (e.g., Single invoice generation function) |
+| Communication | Often relies on a centralized ESB with intelligent routing | Relies on smart endpoints and dumb pipes (REST, gRPC, etc.) |
+| Data Storage | Frequently shares databases across services | Strict database-per-service isolation |
 
 **Serverless (Function as a Service - FaaS)**
 Management of infrastructure is outsourced to a cloud vendor.
