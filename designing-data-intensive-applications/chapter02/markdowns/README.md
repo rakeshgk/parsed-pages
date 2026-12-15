@@ -75,3 +75,28 @@ Systems can fail either because of hardware or software faults:
     * Software faults are highly correlated, because it is common for many nodes to run the same software and thus have the same bugs. They also tend to cause more system failures than uncorrelated hardware faults.
     * Software bugs can usually stay dormant for a long time until they are triggered by an unusual set of circumstances. This is because the software makes assumptions about its environment that are usually true.
     * The problem of systematic faults in software has no quick solution. Recommended best practices include thorough testing, ensuring process isolation, and measuring, monitoring, and analyzing system behavior in production.
+
+## Scalability
+
+Scalability is the term we use to describe a system's ability to cope with increased load. Discussing scalability means considering questions like these:
+
+1. If the system grows in a particular way, what are our options for coping with the growth?
+2. How can we add computing resources to handle the additional load?
+3. Based on current growth projections, when will we hit the limits of our current architecture?
+
+### Understanding Load 
+
+You need a clear understanding of the current load on the system. Only then can you discuss growth questions. Often, this is a measure of throughput. For example - The number of requests per second, gigabytes of new data arriving per day etc. Along with the average case scenario you might also want to consider the peak case scenario. 
+
+Once you understand the load on your system, you can investigate what happens when the load increases. You can look at it in two ways 
+
+1. When you increase the load in a certain way and keep the system resources (CPUs, memory, network bandwidth, etc.) unchanged, how is the performance of your system affected?
+2. When you increase the load in a certain way, how much do you need to increase the resources if you want to keep performance unchanged?
+
+Usually, the goal is to keep the performance of the system within the requirements of the SLO while also minimizing the cost of running the system. If doubling the resources will enable you to handle twice the load while keeping performance the same, we say that you have linear scalability, and this is considered a good thing. Occasionally it is possible to handle twice the load with less than double the resources, because of economies of scale or a better distribution of peak load. Much more likely is that the cost grows faster than linearly because of various inefficiencies. 
+
+### Shared-Memory, Shared-Disk, and Shared-Nothing Architectures
+
+1. **Vertical Scaling** - The simplest way of increasing the hardware resources of a service is to move it to a more powerful machine.
+2. **Shared-memory Architecture** - You can get parallelism on a single machine by using multiple processes or threads. All the threads belonging to the same process can access the same RAM, and hence this approach is also called a shared-memory architecture. The problem with a shared-memory approach is that the cost grows faster than linearly; a high-end machine with twice the hardware resources of a lower-spec machine typically costs significantly more than twice as much. And because of bottlenecks, that machine is unlikely to actually be able to handle twice the load.
+3. 
