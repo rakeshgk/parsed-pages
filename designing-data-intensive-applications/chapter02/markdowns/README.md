@@ -9,7 +9,7 @@ Most discussions of software performance consider two main types of metrics:
 1. **Response Time** - The elapsed time from when a user makes a request until they receive the response. The unit of measurement is time (seconds, milliseconds, or microseconds).
 2. **Throughput** - The number of requests per second or the data volume per second that the system processes. For a given allocation of hardware resources, there is a maximum throughput that can be sustained.
 
-Response time and throughput are often related. A service has a low response time when throughput is low, but response time increases as load increases. This is due to queuing. When a request arrives on a highly loaded system, the CPU is likely already in the process of handling an earlier request; therefore, the incoming request needs to wait until the earlier request has been completed. As throughput approaches the maximum that the hardware can handle, queueing delays increase sharply.
+Response time and throughput are often related. A service has a low response time when throughput is low, but response time increases as load increases. This is due to **queuing**. When a request arrives on a highly loaded system, the CPU is likely already in the process of handling an earlier request; therefore, the incoming request needs to wait until the earlier request has been completed. As throughput approaches the maximum that the hardware can handle, queueing delays increase sharply.
 
 ![Response Time vs Throughput](../assets/ResponseTimeVsThroughput.png)
 
@@ -41,3 +41,37 @@ For example, if the 95th percentile response time is 1.5 seconds, that means 95 
 ### Use of Response Time Metrics
 
 Percentiles are often used in Service Level Objectives (SLOs) and Service Level Agreements (SLAs) as ways of defining the expected performance and availability of a service. For example, an SLO may set a target for a service to have a median response time of less than 200 ms, a 99th percentile under 1 second, and the goal that at least 99.9% of valid requests result in a non-error response. An SLA is a contract that specifies what happens if the SLO is not met. For example, customers are entitled to a refund.
+
+## Reliability and Fault Tolerance
+
+### Reliability
+
+A software system is considered reliable if it continues to work correctly even when things go wrong.
+
+### Fault vs. Failure
+
+A **fault** occurs when a specific part of a system stops working correctly. For example, a single hard drive malfunctions, or a single machine crashes, or an external service that the system depends on experiences an outage.
+
+A **failure** occurs when the system as a whole stops providing the required service to the user— in other words, it does not meet the SLO (Service Level Objective).
+
+The distinction between a fault and a failure can be confusing because they are closely related concepts. For example, if a hard drive malfunctions, it is technically a *fault* of that component. However, if the system has multiple hard drives and is able to serve the request using a copy of the data stored on another drive, this does not result in a system failure. If that redundancy is missing, the fault escalates into a failure.
+
+### Fault Tolerance
+
+We call a system **fault tolerant** if it continues providing the required service to users despite certain faults occurring. If a system cannot tolerate a specific part from becoming faulty, we call that component a **Single Point of Failure (SPOF)**, because a fault in that part escalates and causes the failure of the entire system.
+
+Fault tolerance is always limited to a certain number of specific types of faults. For example, a system might be able to tolerate a maximum of two hard drives failing simultaneously, or a maximum of one out of three nodes crashing. It would not make sense to tolerate any arbitrary number of faults; if all nodes crash, nothing can be done.
+
+To make a system more robust, it makes sense to increase the frequency of faults by triggering them deliberately. This is called **Fault Injection**. **Chaos Engineering** is a discipline that aims to improve confidence in fault tolerance mechanisms through experiments, such as deliberately injecting faults.
+
+Systems can fail either because of hardware or software faults:
+
+1. **Hardware Faults**
+    * Our first response to unreliable hardware is usually to add redundancy. This helps reduce the failure rate of the system.
+    * Hardware redundancy increases the uptime of a single machine; however, using a distributed system has advantages, such as being able to tolerate a complete outage of one datacenter. For this reason, cloud systems tend to focus less on the reliability of individual machines and instead aim to make services highly available by tolerating faulty nodes at the software level.
+    * Cloud providers use availability zones to identify which resources are physically co-located; resources in the same location are more likely to fail at the same time than geographically separated resources.
+
+2. **Software Faults**
+    * Software faults are highly correlated, because it is common for many nodes to run the same software and thus have the same bugs. They also tend to cause more system failures than uncorrelated hardware faults.
+    * Software bugs can usually stay dormant for a long time until they are triggered by an unusual set of circumstances. This is because the software makes assumptions about its environment that are usually true.
+    * The problem of systematic faults in software has no quick solution. Recommended best practices include thorough testing, ensuring process isolation, and measuring, monitoring, and analyzing system behavior in production.
