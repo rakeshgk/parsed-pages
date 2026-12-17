@@ -30,7 +30,7 @@ General principle: Normalized data writes faster but queries slower (requires jo
 
 ### Many-to-one and many-to-many relationships
 
-In relational models, these use **associative** or **join tables**. These support bidirectional queries (e.g., finding organizations for a user vs. users for an organization) by holding both IDs.
+In relational models, these use **associative** or **join tables**. These support bidirectional queries (e.g., finding organizations for a user vs. users for an organization) by holding both IDs. In this example, `positions` table serves as the join table to model the many-to-many relationships between `users` and `organizations`.
 
 ![Join Table Example](../assets/JoinTableExample.png)
 
@@ -51,3 +51,39 @@ If data forms a document-like tree loaded at once, use a document model. For ref
 Document databases are often called "schemaless," but code assumes structure (**schema-on-read**), unlike relational databases which enforce schema on write (**schema-on-write**). There is no clear winner; enforcement remains contentious.
 
 Related data locality isn't unique to documents. Spanner allows interleaving rows; Oracle uses multi-table index clusters. Wide-column models (Bigtable, HBase) use column families for similar purposes. Most relational databases use SQL, while document queries vary from key-value access to rich languages and secondary indexes.
+
+## Graph-Like Data Models
+
+If many-to-many relationships are very common in your data it becomes natural to start modeling that data as a graph. A graph consists of two kinds of objects: vertices (also known as nodes or entities) and edges (also known as relationships or arcs). Many kinds of data can be modeled as a graph.
+
+1. Social Graphs
+2. The web graph
+3. Road or rail networks
+
+Graphs can be represented in several ways. In the adjacency list model, each vertex stores the IDs of its neighbor vertices that are one edge away. Alternatively, you can use an adjacency matrix, a two-dimensional array in which each row and column corresponds to a vertex, where the value is 0 when there is no edge between the row vertex and the column vertex and 1 when there is an edge. An adjacency list is good for graph traversals, and matrices are good for machine learning. 
+
+### Property Graphs 
+
+In the property graph (also known as labeled property graph) model, each vertex consists of the following:
+
+1. A unique identifier
+2. A label (string) to describe the type of object this vertex represents
+3. A set of outgoing edges
+4. A set of incoming edges
+5. A collection of properties (key-value pairs)
+
+Each edge consists of the following:
+
+1. A unique identifier
+2. The vertex at which the edge starts (the tail vertex)
+3. The vertex at which the edge ends (the head vertex)
+4. A label to describe the kind of relationship between the two vertices
+5. A collection of properties (key-value pairs)
+
+This graph model allows people to do the following
+
+1. Any vertex can have an edge connecting it with any other vertex. There is no schema that restricts which kinds of things can or cannot be associated.
+2. Given any vertex, you can efficiently find both its incoming and its outgoing edges and thus traverse the graph
+3. By using different labels for different kinds of vertices and relationships, you can store several kinds of information in a single graph, while still maintaining a clean data model.
+
+Cypher is a query language for property graphs, originally created for the Neo4j graph database and later developed into an open standard as openCypher. 
