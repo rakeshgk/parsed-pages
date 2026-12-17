@@ -102,3 +102,10 @@ Usually, the goal is to keep the performance of the system within the requiremen
 3. **Shared-Disk Architecture** - Several machines with independent CPUs and RAM store data on an array of disks that is shared among machines which are connected via a fast network. Examples include Network Attached Storage (NAS) or Storage Area Networks (SAN).
 4. **Shared-Nothing Architecture / Scaling Out** - Distributed in nature with multiple nodes. Each node has its own CPU, disk, and RAM. Any coordination between nodes is done at the software level via a conventional network. This approach has the potential to scale linearly. We can also adjust hardware resources as load increases or decreases. It can also help us achieve greater fault tolerance by distributing the system across multiple datacenters. The only downside with this approach is that the system now needs to support sharding and incurs all the complexity associated with distributed systems.
 
+## Maintainability
+
+Software should be designed with its maintenance in mind. When building software, make sure to consider:
+
+1. **Operability** – Make it easy for organizations to keep the system running smoothly.
+2. **Simplicity** – Make it easy for new engineers to understand the system by implementing it using well-understood, consistent patterns and structures, and avoiding unnecessary complexity. One of the best tools we have for managing complexity is abstraction. A good abstraction can hide a great deal of implementation detail behind a clean, simple-to-understand facade.
+3. **Evolvability** – Make it easy for engineers to modify the system in the future, adapting it and extending it for unanticipated use cases as requirements change.
