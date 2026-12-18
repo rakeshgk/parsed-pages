@@ -102,3 +102,22 @@ GraphQL is a restrictive query language for OLTP operations, allowing clients to
 1. **Flexibility vs. Cost:** Clients modify queries easily, but organizations often need gateway tooling to translate these requests to internal services (REST/gRPC).
 2. **Security:** Queries are intentionally limited (untrusted sources) to prevent expensive computations that could cause Denial-of-Service (DoS) attacks.
 3. **Implementation:** DB-agnostic; can be implemented over relational, document, or graph databases.
+
+## Event Sourcing and CQRS
+
+In complex applications it can sometimes be difficult to find a single data representation that is able to satisfy all the ways that the data needs to be queried and presented. In such situations, it can be beneficial to write data in one form and then derive from it representations that are optimized for different types of reads. If we are going to derive one data representation from another anyway, we can choose different representations that are optimized for writing and reading, respectively.
+
+The simplest, fastest, and most expressive way of writing data is an event log: every time you want to write some data, you encode it as a self-contained string (perhaps as JSON), including a timestamp, and then append it to a sequence of events. Events in this log are immutable; you never change or delete them, but only ever append more events to the log (which may supersede earlier events). An event can contain arbitrary properties. Whenever an event is appended to the log, several materialized views (also known as projections or read models) are also updated to reflect the effect of that event.
+
+The idea of using events as the source of truth and expressing every state change as an event is known as event sourcing. The principle of maintaining separate read-optimized representations and deriving them from the write-optimized representation is called command query responsibility segregation (CQRS). 
+
+When a request from a user comes in, it is called a command, and it first needs to be validated. Once the command has been executed and has been determined to be valid, it becomes a fact, and the corresponding event is added to the log. Consequently, the event log should contain only valid events, and a consumer of the event log that builds a materialized view is not allowed to reject an event.
+
+When modeling your data in an event sourcing style, it is recommended that you name your events in the past tense (e.g., “the seats were booked”), because an event is a record of the fact that something has happened. Even if the user later decides to change or cancel their event. 
+
+One of the downsides with CQRS comes from the fact that events are immutable. An event might contain personal data and users might exercise their right to request deletion of their data. If the event log is on a per-user basis, you can just delete the whole log for that user, but that doesn’t work if your event log contains events relating to multiple users. You can try storing the personal data outside of the actual event, or encrypting it with a key that you can later choose to delete (a technique known as crypto-shredding). This also makes it harder to recompute derived state when needed. 
+
+You can implement event sourcing on top of any database, but some systems are specifically designed to support this pattern, such as EventStoreDB, MartenDB (based on PostgreSQL), and Axon Framework. You can also use message brokers such as Apache Kafka to store the event log, and stream processors can keep the materialized views up-to-date. 
+
+## Dataframes, Matrices and Arrays
+
