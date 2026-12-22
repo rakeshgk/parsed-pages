@@ -1,27 +1,30 @@
-# Module 1 - Additional Reading Materials 
+# Module 1: Additional Reading Materials
 
-## The Illustrated Transformer
+## 1. The Illustrated Transformer
+**Resource:** [The Illustrated Transformer](https://jalammar.github.io/illustrated-transformer/)
 
-[Article](https://jalammar.github.io/illustrated-transformer/?utm_source=chatgpt.com)
+**Focus Areas:**
+*   **Visual Architecture:** Understand the high-level flow of the Transformer model.
+*   **Core Components:** Focus on the Encoder/Decoder structure, Attention mechanisms, and Positional Encoding.
+*   **Conceptual Learning:** Aim for a conceptual understanding of the architecture rather than memorizing every mathematical derivation at this stage.
 
-1. Understand the Transformer architecture visually.
-2. Focus on encoder/decoder architecture, attention, and positional encoding.
-3. Don't worry about memorizing every mathematical detail yet.
+---
 
-## Hugging Face NLP Course
+## 2. Hugging Face NLP Course
+**Resource:** [Hugging Face NLP Course](https://huggingface.co/learn/nlp-course/)
 
-[Course](https://huggingface.co/learn/nlp-course/?utm_source=chatgpt.com)
+**Key Chapters:**
+*   **Chapter 2: Using Transformers** – Learn how to implement and utilize pre-trained models.
+*   **Chapter 6: The Tokenizers Library** – Explore the tools used to prepare data for models.
+*   **Core Concepts:** Pay close attention to **Subword Tokenization** and **Byte Pair Encoding (BPE)**.
 
-1. Chapter 2: Using Transformers.
-2. Chapter 6: The Tokenizers Library.
-3. The explanation of subword tokenization and BPE.
+---
 
-## Hugging Face Tokenizers documentation
+## 3. Hugging Face Tokenizers Documentation
+**Resource:** [Tokenizers Documentation](https://huggingface.co/docs/tokenizers/)
 
-[Article](https://huggingface.co/docs/tokenizers/?utm_source=chatgpt.com)
-
-1. Tokenizer pipeline.
-2. Normalization.
-3. Pre-tokenization.
-4. Model/tokenization algorithms.
-5. Decoding.
+**Technical Deep Dive:**
+*   **Tokenizer Pipeline:** Understanding the full lifecycle of data processing.
+*   **Normalization & Pre-tokenization:** How raw text is cleaned and segmented.
+*   **Model/Tokenization Algorithms:** The logic behind splitting words into tokens.
+*   **Decoding:** How the model converts numerical tokens back into human-readable text.

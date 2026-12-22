@@ -60,7 +60,7 @@ A token is a unit of text that the model processes. A token can be:
 4. A whitespace-containing text fragment.
 5. A special token.
 
-The model doesn't directly process the English words. It processes numerical token IDs.
+The model doesn't directly process the English words; it processes numerical token IDs.
 
 ### Why don't we use one token per word?
 
@@ -71,19 +71,19 @@ Imagine we create a vocabulary containing every possible English word. There are
 3. Different languages have different vocabularies.
 4. A huge vocabulary increases the size of the model's output layer.
 
-Instead, modern tokenizers often use subword tokenization. This allows the tokenizer to break unfamiliar words into smaller pieces. For example - `unbelievable` into `un` + `believ` + `able`. The exact splitting depends on the tokenizer. 
+Instead, modern tokenizers often use **subword tokenization**. This allows the tokenizer to break unfamiliar words into smaller pieces. For example: `unbelievable` $\rightarrow$ `un` + `believ` + `able`. The exact splitting depends on the tokenizer. 
 
-### Lesson 1.3 Byte Pair Encoding (BPE)
+### Byte Pair Encoding (BPE)
 
-BPE is one popular algorithm for building a subword vocabulary. The basic intuition is simple: Frequently occurring sequences of characters are progressively merged into larger tokens. Initially, we could represent words as individual characters. Then BPE repeatedly:
+BPE is one popular algorithm for building a subword vocabulary. The basic intuition is simple: frequently occurring sequences of characters are progressively merged into larger tokens. Initially, we could represent words as individual characters. Then BPE repeatedly:
 
 1. Counts adjacent symbol pairs.
 2. Finds the most frequent pair.
 3. Merges that pair into a new symbol.
 4. Repeats until the vocabulary reaches the desired size.
 
-For example 
-```
+For example:
+```text
 l + o -> lo
 lo + 1 -> low
 
@@ -94,14 +94,14 @@ Eventually, low becomes a single token
 
 1. Why do modern LLMs use subword tokenization instead of having one token for every possible word?
 
-   * My Answer - Using a token per word has several downsides - New words can come in at any time, the model output layer can become large, if the model is specific to helping build computer programs, the programming languages can contain constructs that might not appear in training data
-   * Improvements - Along with the three identified problems we can also state this - subword tokenization allows the model to represent previously unseen words using combinations of known tokens.
+   * **My Answer:** Using a token per word has several downsides: new words can come in at any time, the model output layer can become large, and if the model is specific to helping build computer programs, the programming languages can contain constructs that might not appear in training data.
+   * **Improvements:** Along with the three identified problems, we can also state this: subword tokenization allows the model to represent previously unseen words using combinations of known tokens.
 
 2. Suppose you encounter a completely new programming identifier: `calculateCustomerSubscriptionRenewal`. How could a subword tokenizer represent this identifier even if it has never seen the complete identifier before?
 
-   * My Answer - It breaks the gigantic word into subword tokens that it knows about and has already ID'ed. These are tokens that it learnt during the training phase
-   * Improvements - The tokenizer doesn't need to have seen the complete identifier before. It uses its existing vocabulary and learned tokenization rules to break it down.
+   * **My Answer:** It breaks the gigantic word into subword tokens that it knows about and has already identified. These are tokens that it learned during the training phase.
+   * **Improvements:** The tokenizer doesn't need to have seen the complete identifier before. It uses its existing vocabulary and learned tokenization rules to break it down.
 
 3. If two documents contain exactly 1,000 words each, will they necessarily consume the same number of tokens? Why?
 
-   * My Answer - No, the tokenizer does not consume a token per word. The actual token consumption depends on the document content, the language used and the tokenizer strategy during training.
+   * **My Answer:** No, the tokenizer does not consume a token per word. The actual token consumption depends on the document content, the language used, and the tokenizer strategy during training.
