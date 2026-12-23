@@ -105,3 +105,73 @@ Eventually, low becomes a single token
 3. If two documents contain exactly 1,000 words each, will they necessarily consume the same number of tokens? Why?
 
    * **My Answer:** No, the tokenizer does not consume a token per word. The actual token consumption depends on the document content, the language used, and the tokenizer strategy during training.
+
+## Lesson 1.3 - Embeddings and Positional Encoding 
+
+### Why do we need embeddings?
+
+We know that a tokenizer converts text into token IDs. How does a neural network understand what these numbers (token IDs) mean? We need to convert token IDs into numerical vectors that the neural network can process. This is where embeddings come in. **An embedding is a dense numerical vector representing a token in a learned vector space**. These vectors are learned during training. The model can learn useful relationships between tokens based on their usage in context.
+
+For example:
+```text
+"I love programming"
+
+Token IDs (Illustrative values)
+[40, 982, 5821]
+
+Token	Embedding vector (Illustrative values)
+I [0.2, 0.5, 0.1, 0.8]
+love [0.7, 0.3, 0.9, 0.2]
+programming	[0.4, 0.8, 0.2, 0.6]
+```
+
+### How are embeddings generated?
+
+An LLM maintains an embedding matrix. Suppose:
+
+1. Vocabulary size = 50,000 tokens.
+2. Embedding dimension = 4,096.
+
+The embedding matrix has: `50,000 x 4096` parameters. When the tokenizer produces a token ID, the model uses that ID to look up the corresponding row in the embedding matrix. This is a table lookup, not a separate neural network prediction for every token.
+
+For example:
+```text
+Token ID = 982
+
+Embedding lookup:
+
+E[982] = [0.12, 0.45, 0.32, ...]
+```
+
+### How do we encode position?
+
+Consider these two sentences:
+
+1. "The dog chased the cat."
+2. "The cat chased the dog."
+
+The same words appear, but their positions differ, and therefore their meanings differ. Token embeddings alone don't inherently tell the Transformer which position a token occupies. We need positional information. This is why Transformers use positional encoding or positional embeddings.
+
+The simplest conceptual representation is : `Input Embedding = Token Embedding + Position Embedding`.
+
+There are different approaches:
+
+1. Sinusoidal positional encoding.
+2. Learned positional embeddings.
+3. Rotary Position Embeddings (RoPE).
+
+### Knowledge Checkpoint
+
+1. Why can't we directly feed token IDs such as [40, 982, 5821] into a Transformer and expect it to understand the meaning of the words?
+
+   * **My Answer:** Those token IDs don't mean anything to the model. The model has a learned vector space that it got through training by looking at the input text. Translating the token IDs into embeddings allows the model to recognize what it learnt during training and use this to generate the next token in the sequence.
+   * **Improvements:** Token ID identifies a row in the embedding matrix. The model retrieves the corresponding vector. That vector becomes an input to the Transformer layers. The Transformer processes it in context with other token representations. Embeddings are learned representations, not complete definitions of words. 
+
+2. Suppose our vocabulary has 50,000 tokens and our embedding dimension is 4,096. How many parameters are in the embedding matrix?
+
+   * **My Answer:** 50000 * 4096 parameters
+
+3. Why do Transformers need positional information? What would go wrong if the model knew which words existed in a sentence but didn't know their positions?
+
+   * **My Answer:** In most languages the position of a word in a sentence can alter the overall meaning. So it is important for the model to know not only what the word means aka token embedding but also its overall position aka positional embedding so the model gets the full context
+   * **Improvements:** Without positional information, a Transformer would have no explicit representation of the order in which tokens appeared. Positional information is not necessarily added as a separate vector in every modern architecture. Some architectures, such as those using RoPE, incorporate positional information through transformations of attention queries and keys.
