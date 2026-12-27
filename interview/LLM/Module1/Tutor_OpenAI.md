@@ -110,7 +110,7 @@ Eventually, low becomes a single token
 
 ### Why do we need embeddings?
 
-We know that a tokenizer converts text into token IDs. How does a neural network understand what these numbers (token IDs) mean? We need to convert token IDs into numerical vectors that the neural network can process. This is where embeddings come in. **An embedding is a dense numerical vector representing a token in a learned vector space**. These vectors are learned during training. The model can learn useful relationships between tokens based on their usage in context.
+A tokenizer converts text into token IDs, but a neural network cannot inherently understand the semantic meaning of these numbers. To solve this, we convert token IDs into **embeddings**: dense numerical vectors representing tokens in a learned vector space. These vectors are learned during training, allowing the model to capture relationships between tokens based on their context.
 
 For example:
 ```text
@@ -119,28 +119,28 @@ For example:
 Token IDs (Illustrative values)
 [40, 982, 5821]
 
-Token	Embedding vector (Illustrative values)
-I [0.2, 0.5, 0.1, 0.8]
-love [0.7, 0.3, 0.9, 0.2]
-programming	[0.4, 0.8, 0.2, 0.6]
+Token       Embedding vector (Illustrative values)
+I           [0.2, 0.5, 0.1, 0.8]
+love         [0.7, 0.3, 0.9, 0.2]
+programming [0.4, 0.8, 0.2, 0.6]
 ```
 
 ### How are embeddings generated?
 
-An LLM maintains an embedding matrix. Suppose:
+An LLM maintains an embedding matrix. For example:
 
-1. Vocabulary size = 50,000 tokens.
-2. Embedding dimension = 4,096.
+Vocabulary size: 50,000 tokens
+Embedding dimension: 4,096
 
-The embedding matrix has: `50,000 x 4096` parameters. When the tokenizer produces a token ID, the model uses that ID to look up the corresponding row in the embedding matrix. This is a table lookup, not a separate neural network prediction for every token.
+The resulting matrix contains `50,000 x 4,096` parameters. When the tokenizer produces a token ID, the model performs a table lookup to retrieve the corresponding row in the matrix. This is a direct retrieval, not a separate neural network prediction.
 
 For example:
 ```text
 Token ID = 982
 
 Embedding lookup:
-
 E[982] = [0.12, 0.45, 0.32, ...]
+
 ```
 
 ### How do we encode position?
@@ -150,11 +150,11 @@ Consider these two sentences:
 1. "The dog chased the cat."
 2. "The cat chased the dog."
 
-The same words appear, but their positions differ, and therefore their meanings differ. Token embeddings alone don't inherently tell the Transformer which position a token occupies. We need positional information. This is why Transformers use positional encoding or positional embeddings.
+The words are the same, but their positions—and therefore their meanings—differ. Because token embeddings alone do not convey order, Transformers require positional information.
 
-The simplest conceptual representation is : `Input Embedding = Token Embedding + Position Embedding`.
+The conceptual representation is: `Input Embedding = Token Embedding + Position Embedding`.
 
-There are different approaches:
+Common approaches include:
 
 1. Sinusoidal positional encoding.
 2. Learned positional embeddings.
