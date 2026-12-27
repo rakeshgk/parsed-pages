@@ -85,7 +85,7 @@ BPE is one popular algorithm for building a subword vocabulary. The basic intuit
 For example:
 ```text
 l + o -> lo
-lo + 1 -> low
+lo + w -> low
 
 Eventually, low becomes a single token
 ```
