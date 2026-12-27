@@ -110,7 +110,7 @@ Eventually, low becomes a single token
 
 ### Why do we need embeddings?
 
-A tokenizer converts text into token IDs, but a neural network cannot inherently understand the semantic meaning of these numbers. To solve this, we convert token IDs into **embeddings**: dense numerical vectors representing tokens in a learned vector space. These vectors are learned during training, allowing the model to capture relationships between tokens based on their context.
+A tokenizer converts text into token IDs, but a neural network cannot inherently understand the semantic meaning of these numbers. To solve this, we convert token IDs into **embeddings**: dense numerical vectors representing tokens in a **learned vector space**. These vectors are learned during training, allowing the model to capture relationships between tokens based on their context.
 
 For example:
 ```text
@@ -127,10 +127,10 @@ programming [0.4, 0.8, 0.2, 0.6]
 
 ### How are embeddings generated?
 
-An LLM maintains an embedding matrix. For example:
+An LLM maintains an **embedding matrix**. For example:
 
-Vocabulary size: 50,000 tokens
-Embedding dimension: 4,096
+1. Vocabulary size: 50,000 tokens
+2. Embedding dimension: 4,096
 
 The resulting matrix contains `50,000 x 4,096` parameters. When the tokenizer produces a token ID, the model performs a table lookup to retrieve the corresponding row in the matrix. This is a direct retrieval, not a separate neural network prediction.
 
