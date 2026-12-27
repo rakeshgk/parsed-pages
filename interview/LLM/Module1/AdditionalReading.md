@@ -1,6 +1,9 @@
 # Module 1: Additional Reading Materials
 
-## 1. The Illustrated Transformer
+## 1. Visualizing A Neural Machine Translation Model
+**Resource:** [Visualizing A Neural Machine Translation Model](https://jalammar.github.io/visualizing-neural-machine-translation-mechanics-of-seq2seq-models-with-attention/)
+
+## 2. The Illustrated Transformer
 **Resource:** [The Illustrated Transformer](https://jalammar.github.io/illustrated-transformer/)
 
 **Focus Areas:**
@@ -10,7 +13,7 @@
 
 ---
 
-## 2. Hugging Face NLP Course
+## 3. Hugging Face NLP Course
 **Resource:** [Hugging Face NLP Course](https://huggingface.co/learn/nlp-course/)
 
 **Key Chapters:**
@@ -20,7 +23,7 @@
 
 ---
 
-## 3. Hugging Face Tokenizers Documentation
+## 4. Hugging Face Tokenizers Documentation
 **Resource:** [Tokenizers Documentation](https://huggingface.co/docs/tokenizers/)
 
 **Technical Deep Dive:**
