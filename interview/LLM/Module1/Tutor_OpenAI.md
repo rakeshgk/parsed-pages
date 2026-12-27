@@ -175,3 +175,73 @@ Common approaches include:
 
    * **My Answer:** In most languages the position of a word in a sentence can alter the overall meaning. So it is important for the model to know not only what the word means aka token embedding but also its overall position aka positional embedding so the model gets the full context
    * **Improvements:** Without positional information, a Transformer would have no explicit representation of the order in which tokens appeared. Positional information is not necessarily added as a separate vector in every modern architecture. Some architectures, such as those using RoPE, incorporate positional information through transformations of attention queries and keys.
+
+## Lesson 1.4 - Transformer Architecture 
+
+### What is a Transformer?
+
+A Transformer is a neural network architecture designed to understand relationships between elements in a sequence—such as words in a sentence, tokens in source code, or events in a log—and use those relationships to produce useful representations or predictions. It is the architecture behind most modern large language models (LLMs), including GPT, Llama, and many others.
+
+### Why do we need a Transformer?
+
+Imagine you give a model this sentence: `The engineer fixed the server because it was broken.`. To understand the sentence, the model needs to determine what `it` refers to. It needs to understand that:
+
+1. "Engineer" is the person performing the action.
+2. "Fixed" describes the action.
+3. "Server" is the object being fixed.
+4. "It" refers to the server.
+
+In other words, understanding a word requires understanding its relationship with other words in the sequence. This is the central problem Transformers address: how can a model determine which other parts of an input are relevant to understanding each element?
+
+### How did models approach this before Transformers?
+
+Before Transformers became dominant, two popular approaches were Recurrent Neural Networks (RNNs) and Long Short-Term Memory networks (LSTMs). They processed sequences [one element](https://jalammar.github.io/visualizing-neural-machine-translation-mechanics-of-seq2seq-models-with-attention/) at a time. For example: `The (1) → engineer (2) → fixed (3) → the (4) → server (5)`. Key Limitations with this approach are
+
+1. Difficult to parallelize sequence processing during training.
+2. Information from earlier tokens can become harder to retain over long sequences.
+3. Long-range relationships can be difficult to learn.
+
+Transformers introduced a different approach. Instead of processing tokens strictly one at a time, a Transformer can process all input tokens in parallel during training and use self-attention to learn relationships between them. This is the key innovation.
+
+### What exactly happens inside a Transformer?
+
+At a high level, a Transformer consists of several layers stacked on top of one another. A typical Transformer layer contains two major computational components:
+
+1. **Self-attention:** Determines how much each token should use information from other tokens.
+2. **Feed-forward network (FFN):** Further processes the information for each token.
+
+It also uses residual connections and normalization to make deep networks train effectively.
+
+### Why is it called a Transformer?
+
+The name comes from its ability to transform input representations into increasingly useful, context-aware representations. For example, consider the word "Java":
+
+1. In "I write Java applications," it refers to a programming language.
+2. In "I visited Java last year," it refers to an island.
+
+The initial token representation is not enough to distinguish these meanings. As it passes through Transformer layers, attention incorporates surrounding context and creates a representation that reflects the intended meaning.
+
+### Three Major Transformer Architectures 
+
+#### Encoder-only (BERT)
+
+#### Decoder-only (GPT, Llama)
+
+#### Encoder-Decoder (T5)
+
+### Knowledge Checkpoint 
+
+1. What problem does a Transformer solve that makes it different from an RNN or LSTM?
+
+   * **My Answer:** RNNs or LSTMs process tokens one at a time in a sequence. This makes it difficult to parallelize the task, it also make it difficult to learn relationships between words in a large input text or to retain learned information over long sequences
+   * **Improvements:** RNNs can learn relationships across long sequences, but information can become difficult to preserve as the sequence grows. LSTMs were specifically designed to mitigate this problem.
+
+2. Why would a Transformer need self-attention to understand the sentence "The engineer fixed the server because it was broken"?
+
+   * **My Answer:** It needs to understand the different words and their actions in the sentence before understanding what the words it ultimately refers to. To a human that might occur naturally but to a machine / algorithm that is not the case
+   * **Improvements:** Attention doesn't explicitly perform grammatical reasoning or resolve pronouns using hard-coded rules. It learns statistical relationships that help produce context-aware representations.
+
+3. What is the main difference between a decoder-only Transformer such as GPT and an encoder-only Transformer such as BERT?
+
+   * **My Answer:** Different attention mechanism and the architectures solve different use cases.
+   * **Improvements:** You're right that they use different attention mechanisms and serve different purposes. However, let's make the distinction more precise. Encoder-only (BERT): Uses bidirectional attention. A token can attend to tokens both before and after it. Decoder-only (GPT): Uses causal attention. A token can attend only to previous tokens and itself, enabling next-token generation.
