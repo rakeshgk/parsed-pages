@@ -323,16 +323,18 @@ It also uses residual connections and normalization to make deep networks train 
 
 ```mermaid
 flowchart TD
-    X["Token representations in"] --> A["Self-attention<br/>mixes information across tokens"]
-    A --> B["Add residual + normalize"]
-    X -. "residual connection" .-> B
-    B --> F["Feed-forward network<br/>processes each token independently"]
-    F --> C["Add residual + normalize"]
-    B -. "residual connection" .-> C
-    C --> Y["Token representations out<br/>(input to the next layer)"]
+    X["Token representations in"] --> N1["Normalize"]
+    N1 --> A["Self-attention<br/>mixes information across tokens"]
+    A --> P1(("+"))
+    X -. "residual connection" .-> P1
+    P1 --> N2["Normalize"]
+    N2 --> F["Feed-forward network<br/>processes each token independently"]
+    F --> P2(("+"))
+    P1 -. "residual connection" .-> P2
+    P2 --> Y["Token representations out<br/>(input to the next layer)"]
 ```
 
-> **Note:** Where normalization is placed varies. The original Transformer normalizes after each sub-layer (post-norm), while most modern LLMs normalize before it (pre-norm). The diagram is simplified and drawn in the post-norm style; Lesson 1.5 uses the pre-norm form.
+> **Note:** This diagram shows the **pre-norm** layout used by most modern LLMs: normalize, run the sub-layer, then add the result back to the untouched input (the "+" circle). The original Transformer used **post-norm**, which adds first and then normalizes. Lesson 1.5 explains each piece in detail.
 
 ### Why is it called a Transformer?
 
