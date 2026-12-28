@@ -442,16 +442,18 @@ def block(x):                        # x: [seq_len, d_model]
 
 ```mermaid
 flowchart TD
-    X["x in<br/>[seq_len, d_model]"] --> N1["Norm"]
-    N1 --> A["Multi-head self-attention<br/>tokens exchange information"]
+    X["x = block input<br/>[seq_len, d_model]"] --> N1["Norm"]
+    N1 --> A["F₁(x) = Attention(Norm(x))<br/>multi-head self-attention:<br/>tokens exchange information"]
     A --> P1(("+"))
-    X -. "residual path" .-> P1
-    P1 --> N2["Norm"]
-    N2 --> F["FFN<br/>each token processed independently"]
+    X -. "x (residual path)" .-> P1
+    P1 -- "y₁ = x + F₁(x)" --> N2["Norm"]
+    N2 --> F["F₂(y₁) = FFN(Norm(y₁))<br/>each token processed independently"]
     F --> P2(("+"))
-    P1 -. "residual path" .-> P2
-    P2 --> Y["x out<br/>[seq_len, d_model]"]
+    P1 -. "y₁ (residual path)" .-> P2
+    P2 --> Y["y₂ = y₁ + F₂(y₁) = block output<br/>[seq_len, d_model]"]
 ```
+
+> **Reading the labels:** every sub-layer follows the same pattern `y = x + F(x)`. `x` is what flows in, `F` is the sub-layer together with the norm in front of it (it computes the *edit*), and `y` is what flows out. The first sub-layer's output `y₁` is the second sub-layer's input, and the block output `y₂` becomes the `x` of the next layer. In the Python code above, the single variable `x` is reassigned at each step; the diagram gives each intermediate value its own name so you can follow it.
 
 | Model | Layers (N) | d_model |
 | :--- | ---: | ---: |
