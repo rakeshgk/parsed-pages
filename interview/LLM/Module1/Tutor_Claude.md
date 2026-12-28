@@ -5,22 +5,41 @@
 > - **My Answer**: my original response to the checkpoint question (kept verbatim).
 > - **Improvements**: corrections or clarifications to my answer.
 > - **Staff Level Improvements**: what a staff-level engineer should additionally be able to explain.
+> - **Module 2, Module 3, ...**: later modules of my 48-hour learning plan (Module 2 covers LLM inference). They are mentioned where a concept in these notes connects forward.
+
+## Contents
+
+- [The Big Picture](#the-big-picture)
+- [Lesson 1.1 - What exactly is an LLM?](#lesson-11---what-exactly-is-an-llm)
+- [Lesson 1.2 - Tokenization and BPE](#lesson-12---tokenization-and-bpe)
+- [Lesson 1.3 - Embeddings and Positional Encoding](#lesson-13---embeddings-and-positional-encoding)
+- [Lesson 1.4 - Transformer Architecture](#lesson-14---transformer-architecture)
+- [Lesson 1.5 - Inside the Transformer Block](#lesson-15---inside-the-transformer-block)
 
 ## The Big Picture
 
-Lessons 1.1 to 1.4 each cover one stage of this pipeline:
+Lessons 1.1 to 1.5 each cover one stage of this pipeline. The table below the diagram shows the shape of the data leaving each stage.
 
 ```mermaid
 flowchart LR
     A["Text prompt"] --> B["Tokenizer<br/>(Lesson 1.2)"]
     B --> C["Token IDs"]
     C --> D["Embedding lookup<br/>+ position information<br/>(Lesson 1.3)"]
-    D --> E["Transformer layers × N<br/>(Lesson 1.4)"]
-    E --> F["Logits over the vocabulary"]
-    F --> G["Decoding<br/>(greedy / sampling)<br/>(Lesson 1.1)"]
-    G --> H["Next token"]
-    H -. "append to sequence" .-> C
+    D --> E["Transformer layers × N<br/>(Lessons 1.4 and 1.5)<br/>each layer: Norm → Attention → Add,<br/>then Norm → FFN → Add"]
+    E --> F["Final norm +<br/>output layer<br/>(Lessons 1.3 and 1.5)"]
+    F --> G["Logits over the vocabulary"]
+    G --> H["Decoding<br/>(greedy / sampling)<br/>(Lesson 1.1)"]
+    H --> I["Next token"]
+    I -. "append to sequence" .-> C
 ```
+
+| Stage | Lesson | Shape of what leaves the stage |
+| :--- | :--- | :--- |
+| Tokenizer | 1.2 | `[seq_len]` token IDs |
+| Embedding lookup + position | 1.3 | `[seq_len, d_model]` |
+| Transformer layers × N | 1.4, 1.5 | `[seq_len, d_model]` (every layer keeps the same shape) |
+| Final norm + output layer | 1.3, 1.5 | `[seq_len, vocab_size]` logits (at inference only the last row is needed) |
+| Decoding | 1.1 | one token |
 
 ---
 
@@ -313,7 +332,7 @@ flowchart TD
     C --> Y["Token representations out<br/>(input to the next layer)"]
 ```
 
-> **Note:** Where normalization is placed varies. The original Transformer normalizes after each sub-layer (post-norm), while most modern LLMs normalize before it (pre-norm). The diagram is simplified.
+> **Note:** Where normalization is placed varies. The original Transformer normalizes after each sub-layer (post-norm), while most modern LLMs normalize before it (pre-norm). The diagram is simplified and drawn in the post-norm style; Lesson 1.5 uses the pre-norm form.
 
 ### Why is it called a Transformer?
 
@@ -382,3 +401,208 @@ This is the **causal** pattern used by decoder-only models. In a **bidirectional
 
 - **My Answer:** Different attention mechanism and the architectures solve different use cases.
 - **Improvements:** The attention pattern is the key distinction. **Encoder-only (BERT)** uses bidirectional attention: a token can attend to tokens both before and after it. **Decoder-only (GPT)** uses causal attention: a token can attend only to previous tokens and itself, which enables next-token generation.
+
+---
+
+## Lesson 1.5 - Inside the Transformer Block
+
+Lesson 1.4 introduced the block at a high level. This lesson opens it up: the block itself, residual connections, layer normalization, multi-head self-attention, and the feed-forward network.
+
+> **Terminology:** a **layer** and a **block** mean the same thing here: one attention sub-layer plus one FFN sub-layer, each with its own residual connection and normalization. A **sub-layer** is one of those two parts.
+
+### The block at a glance: shapes and equations
+
+The data flowing through the model is a matrix with **one row per token** and **one column per feature**.
+
+- **`seq_len`**: the number of tokens currently in the sequence. It grows by one each time a token is generated, up to the context window.
+- **`d_model`**: the length of each token's vector (the embedding dimension). It is fixed by the model design.
+
+For `"I love programming"` with an illustrative `d_model = 4`, the input is a `[3, 4]` matrix:
+
+| Token (row) | f1 | f2 | f3 | f4 |
+| :--- | :---: | :---: | :---: | :---: |
+| `I` | 0.2 | 0.5 | 0.1 | 0.8 |
+| `love` | 0.7 | 0.3 | 0.9 | 0.2 |
+| `programming` | 0.4 | 0.8 | 0.2 | 0.6 |
+
+A block returns a matrix of the **same shape**. That is why blocks can be stacked, and why the residual addition `x + something` is valid.
+
+The block, read as code (modern **pre-norm** form):
+
+```python
+def block(x):                        # x: [seq_len, d_model]
+    x = x + attention(norm(x))       # sub-layer 1: tokens exchange information
+    x = x + ffn(norm(x))             # sub-layer 2: each token processed on its own
+    return x                         # same shape as the input
+```
+
+`x = x + ...` is an assignment, not algebra. Read it inside-out: copy `x`, normalize the copy, run the sub-layer on it, and add the result back to the original `x`. The sub-layer output is only an **update**, not the new representation.
+
+```mermaid
+flowchart TD
+    X["x in<br/>[seq_len, d_model]"] --> N1["Norm"]
+    N1 --> A["Multi-head self-attention<br/>tokens exchange information"]
+    A --> P1(("+"))
+    X -. "residual path" .-> P1
+    P1 --> N2["Norm"]
+    N2 --> F["FFN<br/>each token processed independently"]
+    F --> P2(("+"))
+    P1 -. "residual path" .-> P2
+    P2 --> Y["x out<br/>[seq_len, d_model]"]
+```
+
+| Model | Layers (N) | d_model |
+| :--- | ---: | ---: |
+| Original Transformer (base) | 6 encoder + 6 decoder | 512 |
+| Llama 3 8B | 32 | 4,096 |
+| GPT-3 175B | 96 | 12,288 |
+
+**Shapes during generation.** The prompt is processed once as the full `[seq_len, d_model]` matrix (prefill). Because of causal masking, existing rows do not change when a token is appended, so decode pushes only the new token's row, `[1, d_model]`, through the blocks. Its attention reads the previously computed Keys and Values from the **KV cache** (Module 2). Only the last row of the final output goes through a final norm and the output (unembedding) layer to produce next-token logits.
+
+### Residual Connections
+
+A residual connection computes `y = x + F(x)` instead of `y = F(x)`. Think of it as "keep the draft, apply suggested edits": `F(x)` computes the edit (the layer's weights do the work), and the `x + ...` applies it (a plain addition with no weights).
+
+This happens at **every sub-layer**, twice per layer (around attention and around the FFN). A 96-layer model has 192 residual additions. Each `y` becomes the next sub-layer's `x`, so the draft evolves. Unrolled:
+
+```text
+x0 = [0.7, 0.3, 0.9, 0.2]                          (embedding of "love", illustrative)
+x1 = x0 + e1 = [0.8, 0.1, 0.9, 0.5]                (e1 = layer 1 attention edit)
+x2 = x1 + e2 = [0.7, 0.3, 1.0, 0.5]                (e2 = layer 1 FFN edit)
+...
+x_final = x0 + e1 + e2 + ... + e_n
+```
+
+Why they are needed:
+
+1. **Gradient flow.** `∂y/∂x = I + ∂F/∂x`. The identity term gives gradients a direct path to early layers. Without it, a gradient shrunk by 0.9× per layer over 96 layers becomes 0.9⁹⁶ ≈ 4×10⁻⁵, so the early layers barely learn.
+2. **Easier learning.** A layer only has to learn a *correction*. If `F ≈ 0`, the layer is a harmless no-op.
+3. **Information preservation.** Without a residual, `F` would have to rebuild everything useful about `x` itself.
+
+Caveats: "kept" does not mean "untouchable" (a later edit can partly cancel earlier content), and edits are not independent (`e2` is computed from `x1`, not `x0`).
+
+### Layer Normalization
+
+LayerNorm normalizes **one token's vector across its `d_model` features**:
+
+```text
+LN(x) = γ ⊙ (x − μ) / √(σ² + ε) + β        (γ, β are learned, size d_model)
+```
+
+Worked example, `x = [2, 4, 6, 8]`: mean 5, variance 5, so the output is `[-1.342, -0.447, 0.447, 1.342]`. The vector `[200, 400, 600, 800]` gives the same output: LayerNorm removes the **scale** and keeps the **pattern**.
+
+Why it is needed: each layer adds to the residual stream, so its scale tends to grow with depth. Very large values can saturate softmax and destabilize training. Normalizing the input to each sub-layer keeps it in a well-behaved range.
+
+- It never mixes tokens (only attention does) and uses no batch statistics, so it works with batch size 1 and variable sequence lengths.
+- **RMSNorm** (used by Llama) skips mean-centering and the bias: `x / RMS(x) · γ`. For the same example: `[0.365, 0.730, 1.095, 1.461]`. It is cheaper and works about as well.
+
+> **Note:** In pre-norm, the norm sits on the *branch* (a normalized copy goes into the sub-layer), while the residual stream itself stays un-normalized. Think of the stream as a highway that keeps accumulating, with a volume leveler before each exit.
+
+### Multi-Head Self-Attention (MHSA)
+
+Each token's vector is projected into three vectors:
+
+- **Query**: what this token is looking for.
+- **Key**: what this token offers for matching.
+- **Value**: the information it passes along if matched.
+
+```text
+Attention(Q, K, V) = softmax( Q·Kᵀ / √d_head + causal_mask ) · V
+```
+
+Each token's output is a **weighted average of Value vectors**, with weights from how well its Query matches the other tokens' Keys. (Lesson 1.6 works through this with numbers.)
+
+```mermaid
+flowchart LR
+    X["Normed x<br/>[T, d_model]"] --> Q["x · W_Q gives Q"]
+    X --> K["x · W_K gives K"]
+    X --> V["x · W_V gives V"]
+    Q --> S["Split into h heads<br/>d_head = d_model / h"]
+    K --> S
+    V --> S
+    S --> H["Each head runs attention<br/>in parallel"]
+    H --> C["Concatenate heads<br/>[T, d_model]"]
+    C --> O["· W_O gives output<br/>[T, d_model]"]
+```
+
+**Why multiple heads.** Each head has its own W_Q, W_K, W_V and attends independently, so different heads can specialize (local syntax, coreference such as `it → server`, delimiter matching in code). The total cost stays about the same as one wide head. Specialization is an empirical observation, not a guarantee, and some heads are redundant.
+
+**Why the weight matrices are `d²`.** Each of W_Q, W_K, W_V, W_O maps a `d_model`-long vector to another `d_model`-long vector, so it has `d_model × d_model` weights. Concatenating `h` heads of size `d_head` gives `h × d_head = d_model` outputs.
+
+| Matrix | Shape | Parameters (d = 4,096) |
+| :--- | :--- | ---: |
+| W_Q | `[d, d]` | 16.8M |
+| W_K | `[d, d]` | 16.8M |
+| W_V | `[d, d]` | 16.8M |
+| W_O | `[d, d]` | 16.8M |
+| **Total (full MHA)** | | **≈ 67.1M** |
+
+- Per head, `W_Q^(i)` is `[4096, 128]` = 524,288 parameters. Across 32 heads that is 16,777,216, the same as one `[d, d]` matrix. **The number of heads does not change the parameter count.**
+- Each head reads the **full** `d_model` input; heads differ in their outputs, not their inputs.
+- Parameters do not depend on `seq_len`; the same weights apply to every token.
+- **GQA** (Llama 3 8B: 32 query heads, 8 K/V heads) makes W_K and W_V `[4096, 1024]` = 4.2M each, so attention is ≈ 41.9M per layer.
+
+### Feed-Forward Network (FFN)
+
+```text
+FFN(x) = W₂ · activation(W₁ · x)        # d_model → d_ff (about 4x) → d_model
+```
+
+It is **position-wise**: the same weights apply to every token independently, with no mixing across tokens.
+
+**Why a non-linearity is needed:**
+
+1. **Stacked linear layers collapse.** `W2 · (W1 · x) = (W2 · W1) · x`, which is one matrix. Without a non-linearity, 96 layers would be no more powerful than one.
+2. **A linear function cannot express "if" or "and".** It only computes weighted sums, so it cannot say "A matters only if B is present" (XOR is the classic example). Language and code are full of such interactions.
+
+A ReLU (`max(0, z)`) acts as a **gate**. `W₁` creates many "detectors" (4d of them), the activation lets each fire only if its pattern is strong enough, and `W₂` writes an edit back into the residual stream for each detector that fired.
+
+> **Note:** Attention is not purely linear. The softmax makes the mixing weights depend on the input, but it only decides *how much* to take from each token. The vectors being mixed are still linear projections of the inputs. Attention is good at **routing** information between tokens and weak at **computing new features** within a token; that is the FFN's job.
+
+**Parameters.** A classic FFN has 2 × d × 4d = 8d² ≈ 134M parameters, versus 4d² for attention, so about **two-thirds of each layer's parameters sit in the FFN**. Modern models use gated variants such as **SwiGLU**.
+
+**Sanity check with Llama 3 8B** (SwiGLU, `d_ff = 14,336`):
+
+```text
+Attention per layer (GQA):       41.9M
+FFN per layer (3 matrices):     176.2M
+One layer:                      218.1M
+× 32 layers:                    6.98B
++ input and output embeddings
+  (2 × 128,256 × 4,096):         1.05B
+Total:                          ≈ 8.03B   (matches the published size)
+```
+
+---
+
+### Knowledge Checkpoint
+
+#### 1. What is a Transformer block, and what are its two sub-layers? Why must its input and output shapes match?
+
+- **My Answer:** A transformer block is one repeatable unit of at least Attention and Feed Forward Neural Network components. Most modern Transformer architectures like Llama or GPT stack multiple such transformer block. Its input and output shapes must match because the output of one layer acts as the input to the next layer in the stack. Stacking only works if the input and output dimensions are maintained the same.
+- **Improvements:** Correct. Two additions. First, each sub-layer is wrapped with a normalization and a residual connection, so the block is really `norm → sub-layer → add`, twice. Second, matching shapes is also required by the residual addition `x + F(x)`, not only by stacking. The shape is `[seq_len, d_model]`: the same number of tokens and the same vector length per token.
+- **Staff Level Improvements:** Attention is the only sub-layer where tokens exchange information; the FFN works on each row independently. Uniform blocks with a fixed-shape activation are also what make **pipeline parallelism** (Module 2) practical: layers are split across GPUs and the `[seq_len, d_model]` activation is passed between stages.
+
+#### 2. What are residual connections, and why does a deep stack of layers need them?
+
+- **My Answer:** Residual Connections helps a transformer preserve prior content before applying the current layer or sub-layers's edits. Without residuals, if we just do y = F(x) we forget the information that x contained and have to re-learn this. Residual connections also play an important part when it comes to training in a deep stack of transformer blocks. The learning needs to back propagate from the topmost layer to the bottommost layer. If there are no residual connections from the top layer to the intermediate layers then the learning essentially becomes non existent which slows down training and the bottom layers do not learn anything
+- **Improvements:** Good. Two refinements. First, the shortcut is not from the top layer to the intermediate layers: there is an identity path around **each sub-layer** in every block, and chained together they form a continuous path from the output back to the input. Mathematically, `∂y/∂x = I + ∂F/∂x`, so the gradient always has a term that the layer does not shrink. Second, without residuals the gradient typically *shrinks* toward zero (vanishing gradients) rather than being literally non-existent, for example 0.9⁹⁶ ≈ 4×10⁻⁵. Another benefit: if `F(x) ≈ 0`, a layer is a harmless no-op, so extra depth rarely hurts.
+- **Staff Level Improvements:** Unrolled, `x_final = x0 + e1 + e2 + ... + e_n`. This is the **residual stream** view: each sub-layer reads the current stream and writes an additive edit. Edits can partly cancel earlier ones, so "preserved" means "carried forward by default". There are two residual additions per layer (192 in a 96-layer model). Pre-norm keeps this identity path free of normalization, which is one reason it trains more stably in very deep models.
+
+#### 3. What is Layer Normalization?
+
+- **My Answer:** Layer Norm scales and normalizes the values. It is useful to prevent numbers from going too large. Large numbers can hamper with training. Normalizing values keeps the pattern while removing the scale. Layer Norm is preferred over Batch Norm as it works with batch size of 1 and does not need to maintain running averages
+- **Improvements:** Correct. One precision: LayerNorm normalizes **each token's vector across its `d_model` features** (not across tokens or across the batch), then applies a learned scale `γ` and shift `β`. That is why it needs no batch statistics and handles variable-length sequences. Large values hurt because they can saturate softmax and destabilize gradients, and the residual stream tends to grow with depth because every layer adds to it.
+- **Staff Level Improvements:** Know **RMSNorm** (used by Llama): it drops mean-centering and the bias, computing `x / RMS(x) · γ`, which is cheaper. Know pre-norm vs post-norm: most modern LLMs use pre-norm for training stability. Norm layers are commonly computed in higher precision (for example FP32) even in BF16 models for numerical stability, and because they are memory-bandwidth-bound, inference engines commonly fuse them with neighboring operations.
+
+#### 4. What is Multi-Head Self-Attention? Why use several smaller heads instead of one big head?
+
+- **My Answer:** Multi-Head Self Attention is based on two concepts. The original concept is still the one based on Query, Key and Value. We take it to the next level with multi-head attention by having more than one head. If the embedding dimension is d, we can have h heads. Each head has a dimension of d / h. The overall math remains the same but each head is free to specialize and learn its own patterns. All of the head computations happen in parallel.
+- **Improvements:** The structure is right (`h` heads, `d_head = d / h`, parallel, free to specialize), but the answer does not yet say what Q, K and V do or how the heads are recombined. Each token is projected into a Query (what it looks for), a Key (what it offers for matching) and a Value (the information it passes on). A token's output is a weighted average of Value vectors, with weights from `softmax(Q·Kᵀ / √d_head)` plus the causal mask. Each head has its own W_Q, W_K, W_V, and the head outputs are concatenated and mixed by W_O. Also, splitting into heads adds no parameters: attention has `4·d²` parameters per layer regardless of `h`, and each head reads the full `d_model` input. Specialization is empirically observed, not guaranteed. Lesson 1.6 unpacks Q/K/V with a numeric example.
+- **Staff Level Improvements:** The attention score matrix is `T × T` per head, so compute and memory grow **quadratically** with sequence length (FlashAttention, Module 2, avoids materializing it). Modern models use **GQA**, with fewer K/V heads than query heads, to shrink the KV cache. KV cache per token = 2 (K and V) × layers × kv_heads × d_head × bytes. For Llama 3 8B in FP16: 2 × 32 × 8 × 128 × 2 bytes = **128 KiB per token**, so an 8k-token context is about **1 GiB per sequence**. With full MHA (32 K/V heads) it would be 4× larger.
+
+#### 5. What is the Feed-Forward Network? Why isn't attention alone enough?
+
+- **My Answer:** After Attention allows each token to mix information from other relevant tokens which corresponds to linear transformations, we need to add in a bit of non-linearity to encode complex conditions like if/else or and which cannot be done through linear transformations. We add in a non-linearity using FFNs which use a non-linear activation function like ReLU to achieve this.
+- **Improvements:** Correct. Two precisions. Attention does contain one non-linearity, the softmax, but it only decides *how much* to take from each token; the vectors being mixed are linear projections. So attention routes information between tokens but is weak at computing new features within a token. Also, without a non-linearity, stacked layers collapse into a single matrix (`W2·W1·x`), so depth would add nothing. The FFN is **position-wise**: it expands `d_model` to about `4 × d_model` and projects back, applied to each token independently. ReLU is the classic activation; modern models use GELU or gated SwiGLU.
+- **Staff Level Improvements:** The FFN holds about two-thirds of each layer's parameters (8d² vs 4d² in the classic design) and most of a layer's weight-related compute. **MoE** replaces the FFN with many expert FFNs plus a router: large total parameters, few active per token. During decode the FFN needs no cache because it is per-token, but its weights must be read from memory for every generated token, which is a big reason decode is memory-bandwidth-bound (Module 2).
