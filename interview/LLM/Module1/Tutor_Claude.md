@@ -15,17 +15,18 @@
 - [Lesson 1.3 - Embeddings and Positional Encoding](#lesson-13---embeddings-and-positional-encoding)
 - [Lesson 1.4 - Transformer Architecture](#lesson-14---transformer-architecture)
 - [Lesson 1.5 - Inside the Transformer Block](#lesson-15---inside-the-transformer-block)
+- [Lesson 1.6 - Self-Attention: Q, K, V and Causal Masking](#lesson-16---self-attention-q-k-v-and-causal-masking)
 
 ## The Big Picture
 
-Lessons 1.1 to 1.5 each cover one stage of this pipeline. The table below the diagram shows the shape of the data leaving each stage.
+Lessons 1.1 to 1.6 each cover one stage of this pipeline. The table below the diagram shows the shape of the data leaving each stage.
 
 ```mermaid
 flowchart LR
     A["Text prompt"] --> B["Tokenizer<br/>(Lesson 1.2)"]
     B --> C["Token IDs"]
     C --> D["Embedding lookup<br/>+ position information<br/>(Lesson 1.3)"]
-    D --> E["Transformer layers × N<br/>(Lessons 1.4 and 1.5)<br/>each layer: Norm → Attention → Add,<br/>then Norm → FFN → Add"]
+    D --> E["Transformer layers × N<br/>(Lessons 1.4 to 1.6)<br/>each layer: Norm → Attention → Add,<br/>then Norm → FFN → Add"]
     E --> F["Final norm +<br/>output layer<br/>(Lessons 1.3 and 1.5)"]
     F --> G["Logits over the vocabulary"]
     G --> H["Decoding<br/>(greedy / sampling)<br/>(Lesson 1.1)"]
@@ -37,7 +38,7 @@ flowchart LR
 | :--- | :--- | :--- |
 | Tokenizer | 1.2 | `[seq_len]` token IDs |
 | Embedding lookup + position | 1.3 | `[seq_len, d_model]` |
-| Transformer layers × N | 1.4, 1.5 | `[seq_len, d_model]` (every layer keeps the same shape) |
+| Transformer layers × N | 1.4, 1.5, 1.6 | `[seq_len, d_model]` (every layer keeps the same shape; inside attention, Q/K/V are `[seq_len, d_head]` and the weights are `[seq_len, seq_len]`) |
 | Final norm + output layer | 1.3, 1.5 | `[seq_len, vocab_size]` logits (at inference only the last row is needed) |
 | Decoding | 1.1 | one token |
 
@@ -334,7 +335,7 @@ flowchart TD
     P2 --> Y["Token representations out<br/>(input to the next layer)"]
 ```
 
-> **Note:** This diagram shows the **pre-norm** layout used by most modern LLMs: normalize, run the sub-layer, then add the result back to the untouched input (the "+" circle). The original Transformer used **post-norm**, which adds first and then normalizes. Lesson 1.5 explains each piece in detail.
+> **Note:** This diagram shows the **pre-norm** layout used by most modern LLMs: normalize, run the sub-layer, then add the result back to the untouched input (the "+" circle). The original Transformer used **post-norm**, which adds first and then normalizes. Lessons 1.5 and 1.6 explain each piece in detail.
 
 ### Why is it called a Transformer?
 
@@ -479,11 +480,26 @@ x_final = x0 + e1 + e2 + ... + e_n
 
 Why they are needed:
 
-1. **Gradient flow.** `∂y/∂x = I + ∂F/∂x`. The identity term gives gradients a direct path to early layers. Without it, a gradient shrunk by 0.9× per layer over 96 layers becomes 0.9⁹⁶ ≈ 4×10⁻⁵, so the early layers barely learn.
+1. **Gradient flow.** `∂y/∂x = I + ∂F/∂x`. The identity term gives gradients a direct path to early layers. Without it, a gradient shrunk by 0.9× per layer (an illustrative number) over 96 layers becomes 0.9⁹⁶ ≈ 4×10⁻⁵, so the early layers barely learn. The subsection below explains why gradients shrink at all.
 2. **Easier learning.** A layer only has to learn a *correction*. If `F ≈ 0`, the layer is a harmless no-op.
 3. **Information preservation.** Without a residual, `F` would have to rebuild everything useful about `x` itself.
 
 Caveats: "kept" does not mean "untouchable" (a later edit can partly cancel earlier content), and edits are not independent (`e2` is computed from `x1`, not `x0`).
+
+**Why does the gradient shrink in the first place?** Training uses backpropagation, which applies the chain rule. The gradient reaching layer 1 is the gradient at the top multiplied by **one factor per layer** in between. Each factor says how much a small change at that layer's input shows up at its output: below 1 shrinks the signal, above 1 amplifies it. With 96 factors multiplied together, a small consistent deviation from 1 compounds exponentially, like compound interest:
+
+| Factor per layer | After 96 layers | Result |
+| ---: | ---: | :--- |
+| 0.90 | 4×10⁻⁵ | vanishing: early layers barely learn |
+| 0.95 | 0.007 | still vanishing |
+| 1.00 | 1 | ideal, but a knife edge |
+| 1.05 | 108 | exploding: unstable training |
+
+Plain deep stacks tend to land below 1 because activations squash signals (sigmoid's slope is at most 0.25, ReLU's slope is 0 for negative inputs) and a saturated softmax has a near-zero slope. The 0.9 above is illustrative, not a measured value for any real model.
+
+A residual changes the factor of a layer from `∂F/∂x` to **`1 + ∂F/∂x`**. If the edit's own factor is small, say 0.01, the product over 96 layers is 1.01⁹⁶ ≈ 2.6 instead of about 10⁻⁵. Expanding the product `(1 + J₁)(1 + J₂)...` also shows a pure "1" path that skips every layer, which is the direct phone line from the output back to the input.
+
+> **Note:** Residuals do not make training perfect. Post-norm Transformers still need careful learning-rate warmup, which is part of why pre-norm became the default. Real models also rely on LayerNorm, careful initialization, and smoother activations like GELU, so their per-layer factors are rarely as bad as 0.9.
 
 ### Layer Normalization
 
@@ -514,7 +530,7 @@ Each token's vector is projected into three vectors:
 Attention(Q, K, V) = softmax( Q·Kᵀ / √d_head + causal_mask ) · V
 ```
 
-Each token's output is a **weighted average of Value vectors**, with weights from how well its Query matches the other tokens' Keys. (Lesson 1.6 works through this with numbers.)
+Each token's output is a **weighted average of Value vectors**, with weights from how well its Query matches the other tokens' Keys. (Lesson 1.6 works through this with numbers. In the diagram below, `T` stands for `seq_len`.)
 
 ```mermaid
 flowchart LR
@@ -610,3 +626,244 @@ Total:                          ≈ 8.03B   (matches the published size)
 - **My Answer:** After Attention allows each token to mix information from other relevant tokens which corresponds to linear transformations, we need to add in a bit of non-linearity to encode complex conditions like if/else or and which cannot be done through linear transformations. We add in a non-linearity using FFNs which use a non-linear activation function like ReLU to achieve this.
 - **Improvements:** Correct. Two precisions. Attention does contain one non-linearity, the softmax, but it only decides *how much* to take from each token; the vectors being mixed are linear projections. So attention routes information between tokens but is weak at computing new features within a token. Also, without a non-linearity, stacked layers collapse into a single matrix (`W2·W1·x`), so depth would add nothing. The FFN is **position-wise**: it expands `d_model` to about `4 × d_model` and projects back, applied to each token independently. ReLU is the classic activation; modern models use GELU or gated SwiGLU.
 - **Staff Level Improvements:** The FFN holds about two-thirds of each layer's parameters (8d² vs 4d² in the classic design) and most of a layer's weight-related compute. **MoE** replaces the FFN with many expert FFNs plus a router: large total parameters, few active per token. During decode the FFN needs no cache because it is per-token, but its weights must be read from memory for every generated token, which is a big reason decode is memory-bandwidth-bound (Module 2).
+
+---
+
+## Lesson 1.6 - Self-Attention: Q, K, V and Causal Masking
+
+Lesson 1.5 said attention "builds each token's output as a weighted average of Value vectors". This lesson shows exactly how those weights are computed, with numbers you can follow by hand.
+
+### The idea: a soft lookup
+
+Think of searching a library:
+
+- **Query:** what you are searching for.
+- **Key:** the label on each book, used for matching.
+- **Value:** the content of each book.
+
+A normal lookup returns one book. Attention is a **soft lookup**: it scores how well your query matches every key, then returns a *blend* of all the values, weighted by those scores. "Self"-attention means Q, K and V all come from the same sequence.
+
+### Where Q, K and V come from
+
+Every token's vector is projected three ways, using three learned weight matrices. `T` is the number of tokens in the sequence (`seq_len` in Lesson 1.5). The shapes are easy to mix up, so here they are for **one head**:
+
+| Object | Shape | Meaning |
+| :--- | :--- | :--- |
+| `X` | `[T, d_model]` | one row per token (`d_model` is 4,096 or 512 in real models); in a pre-norm block this is the normalized `Norm(x)` from Lesson 1.5 |
+| `W_Q`, `W_K`, `W_V` | **`[d_model, d_head]`** | learned weights, with **no `T` in them** |
+| `Q`, `K`, `V` | `[T, d_head]` | the **outputs** of `X · W` |
+
+```text
+Q = X · W_Q       K = X · W_K       V = X · W_V
+[T, d_model] · [d_model, d_head] = [T, d_head]
+```
+
+The inner dimensions match, so the product works. The weights are the same for every token, so they do not depend on the sequence length. This matches Lesson 1.5: per head, `W_Q` is `[4096, 128]`, and all 32 heads together form the `[4096, 4096]` matrix. Lesson 1.5's diagram shows that fused form: one `[d_model, d_model]` multiplication computes every head's Q at once, and the result is then split into heads. Per head, it is the same computation sliced into `[d_model, d_head]` pieces.
+
+**Why three separate projections instead of using `x` directly?**
+
+- **Different jobs.** "What I'm looking for" (Q), "what I advertise for matching" (K) and "what I hand over if chosen" (V) are different things. What makes a token easy to find need not be what it should contribute.
+- **Asymmetry.** `Q_i · K_j ≠ Q_j · K_i`, so "`sat` looks for its subject" does not force "`cat` looks for its verb". With raw `x` the score `x_i · x_j` would be symmetric, and a token would tend to match itself best.
+
+### From Q, K, V to the output
+
+```text
+Attention(Q, K, V) = softmax( Q·Kᵀ / √d_head + causal_mask ) · V
+```
+
+```mermaid
+flowchart LR
+    X["X<br/>[T, d_model]"] --> Q["Q = X·W_Q<br/>[T, d_head]"]
+    X --> K["K = X·W_K<br/>[T, d_head]"]
+    X --> V["V = X·W_V<br/>[T, d_head]"]
+    Q --> S["scores = Q·Kᵀ<br/>[T, T]"]
+    K --> S
+    S --> SC["divide by √d_head"]
+    SC --> M["causal mask<br/>(−∞ above the diagonal)"]
+    M --> SM["softmax on each row<br/>= weights [T, T]"]
+    SM --> O["weights · V<br/>= output [T, d_head]"]
+    V --> O
+```
+
+Three words are easy to blur, so keep them apart:
+
+| Name | What it is | Shape |
+| :--- | :--- | :--- |
+| **Scores** | raw match strengths `Q·Kᵀ` (row = whose query, column = which key) | `[T, T]` |
+| **Weights** | scores after scaling, masking and softmax; each row sums to 1 | `[T, T]` |
+| **Output** | the weights blending the Value vectors | `[T, d_head]` |
+
+All `h` heads are then concatenated to `[T, h · d_head] = [T, d_model]` and multiplied by `W_O [d_model, d_model]`, so the result has the same shape as the input.
+
+### Worked example: "The cat sat"
+
+One head, `d_model = 4`, `d_head = 2`. The numbers are hand-picked for illustration; a real model learns the weights from data.
+
+**Step 0: the projections.** The embeddings are simplified so the arithmetic is easy.
+
+```text
+X  [3, 4]                    W_Q [4, 2]     W_K [4, 2]     W_V [4, 2]
+The  [0, 0, 0, 1]           row1 [0, 2]    row1 [1, 1]    row1 [1, 1]
+cat  [0, 1, 1, 0]           row2 [0, 0]    row2 [0, 0]    row2 [0, 2]
+sat  [1, 0, 0, 0]           row3 [1, 1]    row3 [0, 2]    row3 [0, 2]
+                            row4 [1, 0]    row4 [1, 0]    row4 [2, 0]
+```
+
+Multiplying a row vector by `W` adds up the rows of `W` selected by its non-zero entries. For `cat` = `[0, 1, 1, 0]` that is rows 2 and 3:
+
+```text
+Q_cat = [0,0] + [1,1] = [1, 1]      K_cat = [0,0] + [0,2] = [0, 2]      V_cat = [0,2] + [0,2] = [0, 4]
+```
+
+Doing this for all three tokens gives:
+
+| Token | Q | K | V |
+| :--- | :---: | :---: | :---: |
+| The | [1, 0] | [1, 0] | [2, 0] |
+| cat | [1, 1] | [0, 2] | [0, 4] |
+| sat | [0, 2] | [1, 1] | [1, 1] |
+
+A token's embedding has `d_model` numbers; each projection compresses it to `d_head` numbers.
+
+**Step 1: scores = Q·Kᵀ** (row = whose query, column = which key). For example, `Q_sat · K_cat = [0,2]·[0,2] = 4`.
+
+```text
+          The  cat  sat
+The     [  1    0    1 ]
+cat     [  1    2    2 ]
+sat     [  0    4    2 ]
+```
+
+**Step 2: scale** by `√d_head = √2 ≈ 1.414`:
+
+```text
+[ 0.71  0.00  0.71 ]
+[ 0.71  1.41  1.41 ]
+[ 0.00  2.83  1.41 ]
+```
+
+**Step 3: causal mask.** Set everything above the diagonal to −∞:
+
+```text
+[ 0.71    −∞    −∞ ]
+[ 0.71  1.41    −∞ ]
+[ 0.00  2.83  1.41 ]
+```
+
+**Step 4: softmax each row** (e^−∞ = 0). Row 3 for `sat`: e⁰ = 1.00, e^2.83 = 16.92, e^1.41 = 4.11, total 22.03.
+
+```text
+          The    cat    sat
+The     [1.000  0.000  0.000]
+cat     [0.330  0.670  0.000]
+sat     [0.045  0.768  0.187]      each row sums to 1
+```
+
+**Step 5: output = weights · V.** For `sat`:
+
+```text
+0.045·[2,0] + 0.768·[0,4] + 0.187·[1,1] = [0.28, 3.26]
+```
+
+Roughly 77% of the new `sat` vector comes from `cat`'s Value, so `sat` has absorbed "who is sitting". In the same way, `The` gets exactly `[2, 0]` (only itself), and `cat` gets `[0.66, 2.68]`. This `[0.28, 3.26]` is one head's output. After concatenation and `W_O` it is **added** to `sat`'s residual stream as an edit (Lesson 1.5), not used as a replacement.
+
+### Why divide by √d_head?
+
+Two facts explain it.
+
+**Fact 1: bigger vectors give bigger dot products, even when nothing is more relevant.** A dot product is a sum of `d_head` small products, some positive and some negative:
+
+```text
+q · k = q₁k₁ + q₂k₂ + … + q_d·k_d
+```
+
+Think of flipping a coin `d` times and adding +1 or −1. The heads and tails mostly cancel, and you end up about **√d** away from zero, not `d`. If the entries of `q` and `k` are roughly independent with a typical size of about 1, the scores have a standard deviation of `√d_head`:
+
+| d_head | Typical size of a score |
+| ---: | ---: |
+| 2 | ~1.4 |
+| 100 | ~10 |
+| 128 | ~11.3 |
+
+**Fact 2: softmax cares about the size of the numbers, not only their order.** Both rows below have the same ranking:
+
+```text
+softmax([ 1,  2,  3]) = [0.09, 0.245, 0.665]             a blend: all three tokens contribute
+softmax([10, 20, 30]) = [0.000000002, 0.0000454, 1.0]    one-hot: winner takes all
+```
+
+**Put together.** With `d_head = 128`, a raw score row might be `[-12, 15, 3]`:
+
+| | Scores | Softmax weights |
+| :--- | :--- | :--- |
+| Without scaling | `[-12, 15, 3]` | `[0.000000000002, 1.0, 0.000006]` |
+| Divided by √128 = 11.3 | `[-1.06, 1.33, 0.27]` | `[0.064, 0.695, 0.241]` |
+
+**Why a one-hot softmax is a problem:**
+
+1. **No blending.** Attention is meant to mix information from several tokens. A saturated softmax collapses to copying one token.
+2. **No learning signal.** The softmax slope is `p(1 − p)`. For the blended row (`p = 0.665`) it is **0.223**; for the saturated row (`p ≈ 1`) it is **0.0000454**, about 5,000× smaller. The gradient is nearly zero, so the model cannot learn to move its attention (the same vanishing-gradient effect as in Lesson 1.5).
+
+**Why √d_head and not another number.** The typical score size grows like √d, so dividing by exactly that puts the scores back at about ±1 whatever the head width. Dividing by `d` would over-correct, squash every score toward 0, and give nearly uniform weights, so the model could not focus on anything.
+
+A simulation with random vectors and 10 keys shows the effect:
+
+| d_head | Score std, no scaling | Avg largest weight, no scaling | Avg largest weight, with ÷√d_head |
+| ---: | ---: | ---: | ---: |
+| 2 | 1.4 | 0.37 | 0.29 |
+| 16 | 4.1 | 0.74 | 0.32 |
+| 128 | 11.4 | 0.90 | 0.32 |
+
+> **One-line summary:** wider heads mean bigger dot products; softmax turns big numbers into a one-hot pick with a flat gradient; dividing by √d_head cancels the growth, so attention stays blendable and trainable at any head width. In the toy example `d_head = 2`, so the divisor is only 1.41 and the effect is mild.
+
+### Causal masking
+
+- **Why:** training predicts the next token at *every position at once*. If position *i* could see token *i+1*, it would just copy the answer. The mask makes parallel training behave like left-to-right generation.
+- **How:** add −∞ to the above-diagonal scores **before** softmax, so those weights become exactly 0 and the rest still sum to 1. Zeroing after softmax would leave rows that do not sum to 1.
+- **Consequence:** row *i* depends only on tokens ≤ *i*, so earlier rows never change when a token is appended. That is the reason a KV cache works (Lesson 1.5).
+- The ✓/✗ table in Lesson 1.4 shows exactly which cells of this matrix stay non-zero. BERT-style encoders use no mask.
+
+### Things to carry forward
+
+- **Position:** the toy example ignores position. With additive position embeddings (Lesson 1.3), position is already inside `X`. With **RoPE**, Q and K are rotated by a position-dependent angle after the projection and just before `Q·Kᵀ`, so the scores depend on how far apart two tokens are.
+- **Multi-head:** the example is one head. A real layer runs `h` heads, each with its own W_Q, W_K, W_V and its own `[T, T]` weight matrix, then concatenates them and applies W_O.
+- **Cost:** each head builds a `T × T` score matrix. At `T = 8,192`, that is 67M entries per head, or 2.1B across 32 heads per layer, which is about 4.3 GB per layer in FP16 if stored naively. That is why FlashAttention (Module 2) computes it in tiles, and why attention cost grows quadratically with context length.
+
+---
+
+### Knowledge Checkpoint
+
+#### 1. In your own words, what do Query, Key and Value represent? Why use three separate projections instead of using the token's vector directly?
+
+- **My Answer:** Query - What is the token looking for? Key - What does the token offer for matching? Value - What does the token offer if chosen? We need three separate projections from the token as each do a different job.
+- **Improvements:** Correct. The three roles are exactly right. The "different jobs" point has two concrete payoffs. First, **asymmetry**: with separate `W_Q` and `W_K`, `Q_i · K_j ≠ Q_j · K_i`, so "`sat` looks for its subject" does not force "`cat` looks for its verb". Using the raw vector would give a symmetric score `x_i · x_j`, and a token would tend to match itself best. Second, **decoupling**: what makes a token easy to *find* (Key) does not have to be what it *hands over* (Value). The projections are learned, so these roles emerge from training and are not hand-designed.
+- **Staff Level Improvements:** Only **K and V** are cached, not Q. A past token's Query is used once, when that token is processed, and never needed again, which is why it is called the KV cache. The cache is the expensive part of serving, so GQA/MQA shares K and V across groups of query heads (Lesson 1.5). Also, in the scores `Q·Kᵀ = X · W_Q · W_Kᵀ · Xᵀ` only the product `W_Q · W_Kᵀ` matters, which is the single learned "what matches what" relation of a head.
+
+#### 2. Walk through the steps from Q, K, V to the attention output. What is the shape of the score matrix for `T` tokens, and what does each row and column mean?
+
+- **My Answer:** First, we compute matrices W_Q, W_K and W_V from the training data. In a multi-head model, each model has its own matrix projections. We then derive matrices Q, K and V by doing a dot product on the token matrix X. Then we do a dot product of Q with K Transpose. Scale the numbers by square of the number of heads, apply causal masking to compute the weight matrix. The weight matrix is then multipled with V to get the blended scores.
+
+  X = [T, d], W_Q, W_K, W_V = [d, d_head], Q, K, V = [T, d_head]. The weight matrix  after scaling and causal masking is [T, T]. When the weight matrix is multipled by V to compute the blended scores we get [T, d_head] again. Row represent the query and the column represents the key.
+- **Improvements:** All the shapes are right (`X [T, d_model]`, `W [d_model, d_head]`, `Q/K/V [T, d_head]`, weights `[T, T]`, output `[T, d_head]`), and so is "row = query, column = key". Weight row *i* is a distribution over the keys *j ≤ i*. Corrections:
+  1. **The scaling is wrong.** You divide by **√d_head**, the square root of the head's *dimension*, not by the square of the number of heads. These are two different quantities: `h` is how many heads there are, `d_head` is how many numbers each head's vectors have. What makes scores grow is the number of terms summed in each dot product, which is `d_head`.
+  2. **A step is missing: softmax.** The order is scores, then scale, then mask, then **softmax**, then weights. Scaling and masking alone leave raw scores with −∞ in them. Softmax is what turns each row into weights that sum to 1.
+  3. **Precision on wording.** `W_Q`, `W_K`, `W_V` are learned parameters (random at the start, tuned by gradient descent), not computed from the training data directly. "Each model" should be "each head". `X · W` is a matrix multiplication (many dot products at once). And the final result is a blend of **Value vectors**, not "scores". Scores are the raw `Q·Kᵀ` numbers; the weights come after softmax; the output is `weights · V`.
+- **Staff Level Improvements:** The scores `Q·Kᵀ` cost `O(T² · d_head)` per head and `O(T²)` memory if stored, which is why **FlashAttention** (Module 2) computes them in tiles with an online softmax and never writes the `T × T` matrix to GPU memory. During **decode**, only the new token's query `[1, d_head]` is compared with the cached keys `[T, d_head]`, so each step costs about `O(T)` per head and is dominated by reading the KV cache from memory. In practice the three projections run as one fused matrix multiplication, and scaling and masking are fused into the attention kernel.
+
+#### 3. Why do we divide by `√d_head`? What goes wrong without it?
+
+- **My Answer:** Without scaling the numbers, applying softmax on large values can lead to one-hot winner instead of blending information from other tokens.
+- **Improvements:** Correct, and that is the symptom. Two parts are missing. **The cause:** a dot product sums `d_head` terms, and with roughly independent unit-size entries its typical size is `√d_head`, so wider heads give larger scores for no reason related to relevance. **The consequence for training:** a saturated softmax has a near-zero gradient (slope `p(1−p)` of 0.0000454 instead of 0.223 in the example above), so the model cannot learn to move its attention. Dividing by `√d_head` cancels the growth exactly; dividing by `d` would over-correct and give almost uniform attention.
+- **Staff Level Improvements:** The `√d_head` rule assumes unit-variance Q and K entries, which is only true near initialization. During training `W_Q` and `W_K` can grow, so attention logits can still blow up and destabilize training. Some recent models add **QK-norm**, normalizing Q and K before the dot product, to keep logits bounded. Separately, implementations subtract each row's maximum before exponentiating so large scores do not overflow in low precision, and many keep softmax in FP32. That fixes the arithmetic, not the saturation: saturation is a property of the values, so scaling is still needed.
+
+#### 4. What is the causal mask, why is it applied before softmax, and what would go wrong in training without it?
+
+- **My Answer:** In a decoder only architecture, the model should only look at tokens before it and itself. If it already knows what the next token is, then it can copy the value without any actual learning. We use causal masking by setting all values above the primary diagonal in the matrix to −∞. Softmax then converts such entries to a 0.
+- **Improvements:** Correct. "It can copy the value without any actual learning" is the core reason, and your mechanism is right. Three additions. First, the mask covers the cells *strictly* above the main diagonal; the diagonal itself stays, because a token may attend to itself. Second, you did not say why the mask goes **before** softmax. With −∞ before softmax the masked weights are exactly 0 (e^−∞ = 0) and the remaining weights still sum to 1. Zeroing after softmax would leave rows summing to less than 1, which is no longer a valid blend unless you renormalize. Third, the damage is a **train/inference mismatch**: without the mask, training loss would look excellent because every position can read its answer, but at generation time the future tokens do not exist, so the model would produce garbage.
+- **Staff Level Improvements:** The mask is what lets one forward pass train `T` next-token predictions in parallel (one loss term per position), which is a big reason Transformers train faster than RNNs. It also gives the KV-cache property: row *i* depends only on tokens ≤ *i*, so earlier rows never change as tokens are appended. Know the variants: **padding masks** for batches of different lengths, **sliding-window** masks that limit how far back a token looks, **prefix** masks (bidirectional over a prompt prefix, causal afterwards), and **document masks** when several documents are packed into one training sequence. Efficient kernels do not build the mask as a matrix: causal FlashAttention simply skips tiles that lie entirely above the diagonal, which roughly halves the work.
+
+#### 5. In the worked example, why is the weight row for `The` exactly `[1, 0, 0]`? What would that row look like without the mask, and what does the `sat` row tell you?
+
+- **My Answer:** It would look like this - [ 0.71  0.00  0.71 ]. 77% of the new sat vector comes from cat's value.
+- **Improvements:** The `sat` part is exactly right: the weight on `cat` is 0.768, so 77% of the new `sat` vector comes from `cat`'s Value. The full row `[0.045, 0.768, 0.187]` says `sat` mostly attends to its subject `cat`, a little to itself (18.7%) and barely to `The` (4.5%). Two things to fix. **(1)** The first question was not answered directly. After the mask, `The` can see only itself, so its row is `[0.71, −∞, −∞]`, and softmax gives `e^0.71 / (e^0.71 + 0 + 0) = 1`. A softmax over a single visible entry is always 1, whatever its score, so the first token's row is always `[1, 0, 0]` and its output is exactly its own Value, `[2, 0]`. **(2)** `[0.71, 0.00, 0.71]` is the scaled **scores** row, not the weights, because softmax has not been applied yet. A quick check: weights must sum to 1, and 0.71 + 0 + 0.71 = 1.42. Applying softmax gives e^0.71 = 2.03, e^0 = 1, e^0.71 = 2.03, total 5.06, so the unmasked row is **`[0.401, 0.198, 0.401]`**. Without the mask, `The` would take 40% of its output from `sat`, a token that comes *after* it. That is exactly the leak the mask prevents.
+- **Staff Level Improvements:** The first token's row is always `[1, 0, ...]`. More generally, because softmax weights must sum to 1, a head always has to put its attention somewhere, even when nothing is relevant. Trained models often dump a lot of attention on the first token (an **attention sink**). The StreamingLLM technique exploits this: keep the first few tokens' K/V plus a sliding window of recent ones, so the KV cache stays bounded without the model breaking. Also remember that the `[0.28, 3.26]` result is one head's output; after concatenation and `W_O` it is added to the residual stream as an edit, and real attention patterns are spread across many heads and layers rather than being this crisp.
