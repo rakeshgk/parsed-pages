@@ -534,10 +534,10 @@ Each token's output is a **weighted average of Value vectors**, with weights fro
 
 ```mermaid
 flowchart LR
-    X["Normed x<br/>[T, d_model]"] --> Q["x · W_Q gives Q"]
-    X --> K["x · W_K gives K"]
-    X --> V["x · W_V gives V"]
-    Q --> S["Split into h heads<br/>d_head = d_model / h"]
+    X["Normed x<br/>[T, d_model]"] --> Q["x · W_Q gives Q<br/>[T, d_model]"]
+    X --> K["x · W_K gives K<br/>[T, d_model]"]
+    X --> V["x · W_V gives V<br/>[T, d_model]"]
+    Q --> S["Split into h heads<br/>each [T, d_head],<br/>d_head = d_model / h"]
     K --> S
     V --> S
     S --> H["Each head runs attention<br/>in parallel"]
@@ -545,7 +545,7 @@ flowchart LR
     C --> O["· W_O gives output<br/>[T, d_model]"]
 ```
 
-**Why multiple heads.** Each head has its own W_Q, W_K, W_V and attends independently, so different heads can specialize (local syntax, coreference such as `it → server`, delimiter matching in code). The total cost stays about the same as one wide head. Specialization is an empirical observation, not a guarantee, and some heads are redundant.
+**Why multiple heads.** Each head has its own W_Q, W_K, W_V. (The diagram draws them as one `[d_model, d_model]` matrix per projection: the `h` per-head matrices placed side by side, so a single multiplication computes every head's Q, and "Split into h heads" cuts the result into `h` slices of `d_head` columns.) Each head then attends independently, so different heads can specialize (local syntax, coreference such as `it → server`, delimiter matching in code). The total cost stays about the same as one wide head. Specialization is an empirical observation, not a guarantee, and some heads are redundant.
 
 **Why the weight matrices are `d²`.** Each of W_Q, W_K, W_V, W_O maps a `d_model`-long vector to another `d_model`-long vector, so it has `d_model × d_model` weights. Concatenating `h` heads of size `d_head` gives `h × d_head = d_model` outputs.
 
@@ -658,7 +658,7 @@ Q = X · W_Q       K = X · W_K       V = X · W_V
 [T, d_model] · [d_model, d_head] = [T, d_head]
 ```
 
-The inner dimensions match, so the product works. The weights are the same for every token, so they do not depend on the sequence length. This matches Lesson 1.5: per head, `W_Q` is `[4096, 128]`, and all 32 heads together form the `[4096, 4096]` matrix. Lesson 1.5's diagram shows that fused form: one `[d_model, d_model]` multiplication computes every head's Q at once, and the result is then split into heads. Per head, it is the same computation sliced into `[d_model, d_head]` pieces.
+The inner dimensions match, so the product works. The weights are the same for every token, so they do not depend on the sequence length. This matches Lesson 1.5: per head, `W_Q` is `[4096, 128]`, and all 32 heads together form the `[4096, 4096]` matrix. Lesson 1.5's attention diagram draws the fused form (the `x · W_Q` box followed by "Split into h heads"): one `[d_model, d_model]` multiplication computes every head's Q at once, and the result is then split into heads. Per head, it is the same computation sliced into `[d_model, d_head]` pieces.
 
 **Why three separate projections instead of using `x` directly?**
 
