@@ -877,9 +877,11 @@ Lessons 1.3 to 1.6 produced a hidden state for every token. This lesson covers t
 
 ### Hidden state to logits
 
-After the last block, a final norm runs. Its output is called the **hidden states** (`last_hidden_state` in Hugging Face): the matrix `[T, d_model]` that comes out of the Transformer, one row per token. It is "hidden" because it is internal: it is neither the input (token IDs and embeddings) nor the output (logits over the vocabulary). Each row holds the token's meaning plus the context attention gathered from the tokens before it (Lesson 1.6).
+The `[T, d_model]` matrix that comes out of a Transformer block, one row per token, is called the **hidden states**. It is "hidden" because it is internal: it is neither the input (token IDs and embeddings) nor the output (logits over the vocabulary). Every block takes one in and returns one, so there is a set of hidden states after each layer (the residual stream from Lesson 1.5). Each row holds the token's meaning plus the context attention gathered from the tokens before it (Lesson 1.6).
 
-The **unembedding matrix** `W_U` then turns each hidden row into one score per vocabulary token:
+After the last block, one more **final norm** rescales each row, the same kind of norm used inside the blocks. It is a separate step and does not define what hidden states are. (Hugging Face's `last_hidden_state` is this final matrix after the norm, which is why the two get mixed up.)
+
+The **unembedding matrix** `W_U` then turns each of those rows into one score per vocabulary token. In the equation below, `hidden` means the last hidden states after the final norm:
 
 ```text
 logits = hidden · W_U      [T, d_model] · [d_model, vocab_size] = [T, vocab_size]
@@ -1021,7 +1023,7 @@ Every new token needs one full pass through all layers. Each pass reads all the 
 #### 1. What are logits, where do they come from, and what is their shape? Why do we only need the last row at inference?
 
 - **My Answer:** A logit is one raw, unnormalized score per vocabulary token. Computed as a matrix this matrix has dimension [T, vocab_size]. We only need the last token because that token's logit helps predict the next token.
-- **Improvements:** The definition and the shape `[T, vocab_size]` are correct. Two parts of the question are only half answered. **Where logits come from:** they are the final hidden states `[T, d_model]` multiplied by the unembedding matrix `W_U [d_model, vocab_size]`. They are computed values, not weights. **Why only the last row:** it is the row for the last *position*, and it is the only one that predicts a token we do not already have. Row *i* predicts the token after position *i*, so rows 1 to `T−1` predict tokens that were already given in the prompt. Saying the last token's logit "helps predict" the next token is right, but the other rows also predict the next token *for their own prefix*; they are just not needed during generation.
+- **Improvements:** The definition and the shape `[T, vocab_size]` are correct. Two parts of the question are only half answered. **Where logits come from:** they are the final hidden states `[T, d_model]` (after the final norm) multiplied by the unembedding matrix `W_U [d_model, vocab_size]`. They are computed values, not weights. **Why only the last row:** it is the row for the last *position*, and it is the only one that predicts a token we do not already have. Row *i* predicts the token after position *i*, so rows 1 to `T−1` predict tokens that were already given in the prompt. Saying the last token's logit "helps predict" the next token is right, but the other rows also predict the next token *for their own prefix*; they are just not needed during generation.
 - **Staff Level Improvements:** The other rows are used elsewhere: training (one loss term per row), scoring text for evaluation (Module 6), and speculative decoding (Module 2), where one pass reads several rows to verify drafted tokens. Inference engines compute only the last row, which avoids a `T × vocab_size` tensor (about 4.2 GB in FP32 for an 8k prompt on Llama 3 8B). Training has the same memory problem, and training stacks commonly use fused or chunked cross-entropy so the full logits tensor is never materialized. The unembedding matrix is itself large: about 525M parameters for Llama 3 8B, and it is read in full on every decode step.
 
 #### 2. What does temperature do mathematically? What happens at `T → 0` and at large `T`, and does it change which token is ranked first?
