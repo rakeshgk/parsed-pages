@@ -16,10 +16,11 @@
 - [Lesson 1.4 - Transformer Architecture](#lesson-14---transformer-architecture)
 - [Lesson 1.5 - Inside the Transformer Block](#lesson-15---inside-the-transformer-block)
 - [Lesson 1.6 - Self-Attention: Q, K, V and Causal Masking](#lesson-16---self-attention-q-k-v-and-causal-masking)
+- [Lesson 1.7 - From Logits to the Next Token](#lesson-17---from-logits-to-the-next-token)
 
 ## The Big Picture
 
-Lessons 1.1 to 1.6 each cover one stage of this pipeline. The table below the diagram shows the shape of the data leaving each stage.
+Lessons 1.1 to 1.7 each cover one stage of this pipeline. The table below the diagram shows the shape of the data leaving each stage.
 
 ```mermaid
 flowchart LR
@@ -27,9 +28,9 @@ flowchart LR
     B --> C["Token IDs"]
     C --> D["Embedding lookup<br/>+ position information<br/>(Lesson 1.3)"]
     D --> E["Transformer layers × N<br/>(Lessons 1.4 to 1.6)<br/>each layer: Norm → Attention → Add,<br/>then Norm → FFN → Add"]
-    E --> F["Final norm +<br/>output layer<br/>(Lessons 1.3 and 1.5)"]
+    E --> F["Final norm +<br/>output layer<br/>(Lessons 1.3, 1.5 and 1.7)"]
     F --> G["Logits over the vocabulary"]
-    G --> H["Decoding<br/>(greedy / sampling)<br/>(Lesson 1.1)"]
+    G --> H["Decoding<br/>(greedy / sampling)<br/>(Lessons 1.1 and 1.7)"]
     H --> I["Next token"]
     I -. "append to sequence" .-> C
 ```
@@ -39,8 +40,8 @@ flowchart LR
 | Tokenizer | 1.2 | `[seq_len]` token IDs |
 | Embedding lookup + position | 1.3 | `[seq_len, d_model]` |
 | Transformer layers × N | 1.4, 1.5, 1.6 | `[seq_len, d_model]` (every layer keeps the same shape; inside attention, Q/K/V are `[seq_len, d_head]` and the weights are `[seq_len, seq_len]`) |
-| Final norm + output layer | 1.3, 1.5 | `[seq_len, vocab_size]` logits (at inference only the last row is needed) |
-| Decoding | 1.1 | one token |
+| Final norm + output layer | 1.3, 1.5, 1.7 | `[seq_len, vocab_size]` logits (at inference only the last row is needed) |
+| Decoding | 1.1, 1.7 | one token |
 
 ---
 
@@ -48,7 +49,7 @@ flowchart LR
 
 An LLM is fundamentally a **next-token-prediction machine**. It does not generate an entire paragraph in a single operation; instead, it predicts the next token, appends it to the existing sequence, and repeats this process iteratively.
 
-At each step the model produces a probability distribution over the vocabulary, and a **decoding strategy** (greedy, temperature, top-k, top-p) selects the next token from it.
+At each step the model produces a probability distribution over the vocabulary, and a **decoding strategy** (greedy, temperature, top-k, top-p) selects the next token from it. Lesson 1.7 covers these strategies in detail.
 
 ```mermaid
 flowchart TD
@@ -275,7 +276,7 @@ Common approaches include:
 
 - **My Answer:** 50000 * 4096 parameters
 - **Improvements:** 50,000 × 4,096 = 204,800,000, or about 205 million parameters.
-- **Staff Level Improvements:** The output (unembedding) layer is another `vocab × embedding_dim` matrix unless its weights are tied to the input embeddings. This is why vocabulary size affects model size twice.
+- **Staff Level Improvements:** The output (unembedding) layer is another matrix with `vocab × embedding_dim` numbers unless its weights are tied to the input embeddings (in which case it is the transpose of the same matrix; Lesson 1.7 covers this). This is why vocabulary size affects model size twice.
 
 #### 3. Why do Transformers need positional information? What would go wrong if the model knew which words existed in a sentence but didn't know their positions?
 
@@ -462,7 +463,7 @@ flowchart TD
 | Llama 3 8B | 32 | 4,096 |
 | GPT-3 175B | 96 | 12,288 |
 
-**Shapes during generation.** The prompt is processed once as the full `[seq_len, d_model]` matrix (prefill). Because of causal masking, existing rows do not change when a token is appended, so decode pushes only the new token's row, `[1, d_model]`, through the blocks. Its attention reads the previously computed Keys and Values from the **KV cache** (Module 2). Only the last row of the final output goes through a final norm and the output (unembedding) layer to produce next-token logits.
+**Shapes during generation.** The prompt is processed once as the full `[seq_len, d_model]` matrix (prefill). Because of causal masking, existing rows do not change when a token is appended, so decode pushes only the new token's row, `[1, d_model]`, through the blocks. Its attention reads the previously computed Keys and Values from the **KV cache** (Module 2). Only the last row of the final output goes through a final norm and the output (unembedding) layer to produce next-token logits (Lesson 1.7 covers what happens next).
 
 ### Residual Connections
 
@@ -867,3 +868,182 @@ A simulation with random vectors and 10 keys shows the effect:
 - **My Answer:** It would look like this - [ 0.71  0.00  0.71 ]. 77% of the new sat vector comes from cat's value.
 - **Improvements:** The `sat` part is exactly right: the weight on `cat` is 0.768, so 77% of the new `sat` vector comes from `cat`'s Value. The full row `[0.045, 0.768, 0.187]` says `sat` mostly attends to its subject `cat`, a little to itself (18.7%) and barely to `The` (4.5%). Two things to fix. **(1)** The first question was not answered directly. After the mask, `The` can see only itself, so its row is `[0.71, −∞, −∞]`, and softmax gives `e^0.71 / (e^0.71 + 0 + 0) = 1`. A softmax over a single visible entry is always 1, whatever its score, so the first token's row is always `[1, 0, 0]` and its output is exactly its own Value, `[2, 0]`. **(2)** `[0.71, 0.00, 0.71]` is the scaled **scores** row, not the weights, because softmax has not been applied yet. A quick check: weights must sum to 1, and 0.71 + 0 + 0.71 = 1.42. Applying softmax gives e^0.71 = 2.03, e^0 = 1, e^0.71 = 2.03, total 5.06, so the unmasked row is **`[0.401, 0.198, 0.401]`**. Without the mask, `The` would take 40% of its output from `sat`, a token that comes *after* it. That is exactly the leak the mask prevents.
 - **Staff Level Improvements:** The first token's row is always `[1, 0, ...]`. More generally, because softmax weights must sum to 1, a head always has to put its attention somewhere, even when nothing is relevant. Trained models often dump a lot of attention on the first token (an **attention sink**). The StreamingLLM technique exploits this: keep the first few tokens' K/V plus a sliding window of recent ones, so the KV cache stays bounded without the model breaking. Also remember that the `[0.28, 3.26]` result is one head's output; after concatenation and `W_O` it is added to the residual stream as an edit, and real attention patterns are spread across many heads and layers rather than being this crisp.
+
+---
+
+## Lesson 1.7 - From Logits to the Next Token
+
+Lessons 1.3 to 1.6 produced a hidden state for every token. This lesson covers the last stage: turning that into one chosen token, which closes the generation loop from Lesson 1.1.
+
+### Hidden state to logits
+
+After the last block, a final norm runs. Its output is called the **hidden states** (`last_hidden_state` in Hugging Face): the matrix `[T, d_model]` that comes out of the Transformer, one row per token. It is "hidden" because it is internal: it is neither the input (token IDs and embeddings) nor the output (logits over the vocabulary). Each row holds the token's meaning plus the context attention gathered from the tokens before it (Lesson 1.6).
+
+The **unembedding matrix** `W_U` then turns each hidden row into one score per vocabulary token:
+
+```text
+logits = hidden · W_U      [T, d_model] · [d_model, vocab_size] = [T, vocab_size]
+```
+
+A **logit** is one raw, unnormalized score per vocabulary token. It can be negative or any size. Three different objects are easy to confuse here:
+
+| Object | Shape | What it is |
+| :--- | :--- | :--- |
+| Embedding matrix `E` | `[vocab_size, d_model]` | learned **weights**, used at the input (Lesson 1.3) |
+| Unembedding matrix `W_U` | `[d_model, vocab_size]` | learned **weights**, used at the output; with tied weights `W_U = Eᵀ` |
+| Logits | `[T, vocab_size]` | **computed values** from one forward pass, not stored weights |
+
+`W_U` has `vocab × d_model` numbers (about 525M for Llama 3 8B). Many frameworks store it as `[vocab_size, d_model]` and multiply by its transpose, which is why you also see it written that way. The logits are just `vocab_size` numbers per token.
+
+A tiny example with `d_model = 4` and a 3-token vocabulary. Each logit is the dot product of the hidden vector with one column of `W_U`, so a token scores high when the hidden vector points the same way as that token's column (the same "dot product measures match" idea as `Q·K` in Lesson 1.6):
+
+```text
+hidden (last row) = [1, 2, 0, -1]
+
+W_U [4, 3]:          mat  floor  moon
+                  [   2     1     0 ]
+                  [   1     1     0 ]
+                  [   0     0     1 ]
+                  [   0     0     1 ]
+
+logit(mat)   = 1·2 + 2·1 + 0·0 + (−1)·0 = 4
+logit(floor) = 1·1 + 2·1 + 0·0 + (−1)·0 = 3
+logit(moon)  = 1·0 + 2·0 + 0·1 + (−1)·1 = −1
+```
+
+**Which rows matter?** Row *i* of the logits is the model's prediction for the token that comes **after** position *i*, given tokens up to *i* (the causal mask guarantees it saw nothing later). For `The cat sat`:
+
+| Row | Position's token | Row predicts the token after | Known already? |
+| :--- | :--- | :--- | :--- |
+| 1 | The | "The" | yes, it is `cat` |
+| 2 | cat | "The cat" | yes, it is `sat` |
+| 3 | sat | "The cat sat" | **no**, this is the one we need |
+
+At generation time only the **last row** is useful, because the other rows predict tokens we already have. The earlier tokens were *given* (typed by the user or sampled earlier), not predicted. The other rows are used in three places:
+
+- **Training:** each row is compared with the actual next token, giving `T` loss terms from one forward pass.
+- **Scoring text** (Module 6): evaluation harnesses read all rows to compute how likely the model finds a sequence (perplexity, multiple-choice scoring).
+- **Speculative decoding** (Module 2): a big model checks several drafted tokens in one pass by reading several rows.
+
+Inference engines compute only the last row. For Llama 3 8B and an 8,192-token prompt, logits for every position would be 8,192 × 128,256 ≈ 1.05 billion numbers (about 4.2 GB in FP32); the last row is 128,256 numbers (about 0.5 MB).
+
+### Logits to probabilities
+
+This is the same softmax as in attention (Lesson 1.6). Take `The cat sat on the ___`:
+
+| Token | Logit | Probability |
+| :--- | ---: | ---: |
+| mat | 4.0 | 0.649 |
+| floor | 3.0 | 0.239 |
+| sofa | 2.0 | 0.088 |
+| roof | 0.5 | 0.020 |
+| moon | −1.0 | 0.004 |
+
+Only the **differences** between logits matter. One logit point is a factor of e ≈ 2.72 in probability: `mat` and `floor` differ by exactly 1 point, and 0.649 / 0.239 = 2.72. Implementations subtract the largest logit before exponentiating, because `exp(1000)` overflows but the shifted values do not. The log of a token's probability (`ln 0.649 = −0.432`) is what APIs report as a **logprob**.
+
+### Choosing a token
+
+- **Greedy:** always take the highest-probability token. Deterministic, but it can be dull and repetitive, and it can loop. Good for extraction, code and tool calls.
+- **Sampling:** draw a token at random according to the probabilities. This gives variety, but a 128k-token vocabulary has a long tail of junk tokens. Each is tiny, but the tail adds up over hundreds of steps and can derail the text.
+
+The knobs below reshape or trim the distribution before sampling.
+
+### Temperature
+
+Divide the logits by `T` **before** the softmax:
+
+| Token | T = 0.5 | T = 1 | T = 2 |
+| :--- | ---: | ---: | ---: |
+| mat | 0.866 | 0.649 | 0.448 |
+| floor | 0.117 | 0.239 | 0.272 |
+| sofa | 0.016 | 0.088 | 0.165 |
+| roof | 0.001 | 0.020 | 0.078 |
+| moon | ≈ 0 | 0.004 | 0.037 |
+
+- `T < 1` sharpens the distribution. As `T → 0` it becomes greedy (APIs implement "temperature 0" as plain argmax, since dividing by 0 is undefined).
+- `T = 1` is the model's own distribution.
+- `T > 1` flattens it. As `T → ∞` every token is equally likely.
+- Temperature **never changes the ranking**, only the spread.
+
+This is the same trick as `√d_head` in Lesson 1.6: dividing scores by a number to control how sharp a softmax is. `√d_head` is a fixed temperature on attention.
+
+### Top-k and top-p
+
+Temperature reshapes the distribution. Truncation cuts off the tail. Removed tokens get logit −∞ (the causal-mask trick again), and the rest is **renormalized** to sum to 1.
+
+- **Top-k:** keep the `k` most likely tokens. With `k = 2`, `mat` and `floor` hold 0.649 + 0.239 = 0.888, so they renormalize to **[0.731, 0.269]**. The weakness is that `k` is fixed. When the model is confident (one token at 0.97), `k = 50` still admits 49 other tokens that carry the remaining 3%. When many continuations are reasonable, `k = 50` may cut off valid ones.
+- **Top-p (nucleus):** keep the smallest set of tokens whose cumulative probability **reaches** `p`. With `p = 0.9`: `mat` 0.649, plus `floor` is 0.888 (still below 0.9), plus `sofa` is 0.976, so keep three. After renormalizing: **[0.665, 0.245, 0.090]**. The set size adapts to the shape: one or two tokens when the model is sure, many when it is not.
+
+### Order matters
+
+The usual pipeline is:
+
+```text
+logits → penalties / masks → ÷ temperature → softmax → top-k / top-p → renormalize → sample
+```
+
+Temperature runs before top-p, so it changes what the nucleus contains. With `p = 0.9` on our example:
+
+- At `T = 0.5` the nucleus is `{mat, floor}` (0.866 + 0.117 = 0.983).
+- At `T = 2` the nucleus is `{mat, floor, sofa, roof}` (0.963).
+
+Engines differ slightly in the details, so check yours.
+
+### The complete generation loop
+
+```mermaid
+flowchart TD
+    A["Prompt tokens"] --> B["Prefill: all prompt tokens through the N blocks<br/>(builds the KV cache)"]
+    B --> C["Last position's hidden state<br/>[1, d_model]"]
+    C --> D["Final norm + unembedding<br/>logits [1, vocab_size]"]
+    D --> E["Adjust logits<br/>(penalties, masks, ÷ temperature)"]
+    E --> F["Softmax gives probabilities"]
+    F --> G["Top-k / top-p filter<br/>+ renormalize"]
+    G --> H["Sample one token"]
+    H --> I{"EOS, stop sequence,<br/>or max tokens?"}
+    I -- "Yes" --> J["Done"]
+    I -- "No" --> K["Decode step: only the new token<br/>goes through the blocks, reading the KV cache"]
+    K --> C
+```
+
+Every new token needs one full pass through all layers. Each pass reads all the model weights, which is why decode is limited by memory bandwidth (Module 2).
+
+### Why this matters for agents
+
+- **Constrained decoding.** To guarantee a tool call is valid JSON, the harness can set the logits of every token that would break the grammar to −∞ before softmax. This is the same masking idea as the causal mask, applied to the vocabulary.
+- **Temperature 0 is not bit-exact.** Floating-point addition depends on the order of operations, and batching and GPU kernels can change that order, so identical prompts can still occasionally differ.
+- **Per-step errors compound across an agent run.** At 99% reliability per step, a 50-step run succeeds about 0.99⁵⁰ ≈ 60% of the time. At 95% per step it is about 8%.
+
+---
+
+### Knowledge Checkpoint
+
+#### 1. What are logits, where do they come from, and what is their shape? Why do we only need the last row at inference?
+
+- **My Answer:** A logit is one raw, unnormalized score per vocabulary token. Computed as a matrix this matrix has dimension [T, vocab_size]. We only need the last token because that token's logit helps predict the next token.
+- **Improvements:** The definition and the shape `[T, vocab_size]` are correct. Two parts of the question are only half answered. **Where logits come from:** they are the final hidden states `[T, d_model]` multiplied by the unembedding matrix `W_U [d_model, vocab_size]`. They are computed values, not weights. **Why only the last row:** it is the row for the last *position*, and it is the only one that predicts a token we do not already have. Row *i* predicts the token after position *i*, so rows 1 to `T−1` predict tokens that were already given in the prompt. Saying the last token's logit "helps predict" the next token is right, but the other rows also predict the next token *for their own prefix*; they are just not needed during generation.
+- **Staff Level Improvements:** The other rows are used elsewhere: training (one loss term per row), scoring text for evaluation (Module 6), and speculative decoding (Module 2), where one pass reads several rows to verify drafted tokens. Inference engines compute only the last row, which avoids a `T × vocab_size` tensor (about 4.2 GB in FP32 for an 8k prompt on Llama 3 8B). Training has the same memory problem, and training stacks commonly use fused or chunked cross-entropy so the full logits tensor is never materialized. The unembedding matrix is itself large: about 525M parameters for Llama 3 8B, and it is read in full on every decode step.
+
+#### 2. What does temperature do mathematically? What happens at `T → 0` and at large `T`, and does it change which token is ranked first?
+
+- **My Answer:** Temperature helps either sharpen or dull the normalized score. You take a T value and divide that over a logit score. Based on the task you want to do, you can go with a temperature of <1, =1 or >1. Once the score go through the division, you can then perform sampling using either top-k or top-p strategy.
+- **Improvements:** The core is right: divide the logits by `T`, with `T < 1` sharpening and `T > 1` flattening. Four things to tighten. **(1)** Temperature is applied to the **logits, before softmax**, not to the "normalized score". This matters mathematically: dividing the *probabilities* by a constant and renormalizing gives back the same distribution, so it would do nothing. Inside the exponent, `softmax(z / T)`, it changes the spread. **(2)** A step is missing: after the division comes the **softmax**, and top-k/top-p then act on the probabilities. **(3)** Top-k and top-p are **filters** that decide which tokens are eligible, and the sampling is the final draw from what is left. They can also be combined, not only used as alternatives. **(4)** The question's other parts were not answered. As `T → 0` the distribution becomes greedy (argmax), `T = 1` is the model's own distribution, and as `T → ∞` it becomes uniform. Temperature never changes which token is ranked first, only how much probability the leader gets: in the example `mat` holds 0.866 at `T = 0.5` and 0.448 at `T = 2`, but it stays first in both.
+- **Staff Level Improvements:** `softmax(z / T)` is the same idea as the `√d_head` division in attention: a divisor that controls how peaked a softmax is. Choosing `T` by task: low for code, extraction and tool calls; higher for brainstorming. Evaluation methods such as pass@k and self-consistency need `T > 0`, because `k` greedy samples would all be identical. Instruction-tuned models are typically more sharply peaked than base models, so the same `T` produces less visible variety. And "temperature 0" is implemented as argmax, but it is not guaranteed bit-exact across runs (batching and kernel order change floating-point results).
+
+#### 3. How do top-k and top-p each work? Describe a situation where top-p behaves better than a fixed top-k.
+
+- **My Answer:** Top-k sampling selects the top k tokens with the higest probablility post re-normalization. Top-p selects the top p tokens who cumulative probablity <= p. If one value in Top-k has a very high probability >= 95%, we still let in k-1 tokens that account for a very small fraction. This can lead to noise during sampling.
+- **Improvements:** Your scenario is exactly the right weakness of top-k: when one token holds 95% or more, top-k still admits `k−1` low-probability tokens. Three fixes. **(1)** Top-k selects the `k` most probable tokens first and **then** renormalizes (renormalization comes after the selection, not before). **(2)** `p` in top-p is a **probability threshold, not a count of tokens**, so "the top p tokens" is not right. **(3)** The rule is cumulative probability **≥ p** (the smallest set that reaches `p`), not `≤ p`. With `≤ p`, a token already holding 0.97 would exceed `p = 0.9` by itself, and the set would be empty. In our example, `≤ 0.9` would keep only `mat` and `floor` (0.888); the correct rule adds `sofa` (0.976) to cross the threshold. You also stopped one step short of the question: in your confident case, top-p with `p = 0.9` keeps just that one token, so it adapts. In a flat distribution it keeps many tokens, where a fixed small `k` would cut valid ones.
+- **Staff Level Improvements:** Tail noise compounds. If the junk tail holds 3% of the mass, a 100-token reply has a 1 − 0.97¹⁰⁰ ≈ **95%** chance of sampling at least one junk token somewhere. This is why truncation matters for long outputs and long agent runs. Know **min-p** (keep tokens whose probability is at least some fraction of the top token's), a newer adaptive alternative. Top-p needs the distribution sorted, which is a real per-step cost over a 128k vocabulary, and in batched serving each request can carry different `T`, `k` and `p`, so the sampler works per request.
+
+#### 4. In what order are temperature, softmax, top-k/top-p, renormalization and sampling applied? Why does the order matter? (Use the `T = 0.5` versus `T = 2` example.)
+
+- **My Answer:** Temperature -> softmax -> top-k/top-p -> renormalization -> sampling.
+- **Improvements:** The order is correct and matches the pipeline in the lesson. The second half of the question, why the order matters, is not answered. Temperature runs before the filter, so it changes **which tokens the filter keeps**. With `p = 0.9`: at `T = 0.5` the distribution is sharp (`mat` 0.866, `floor` 0.117) and the nucleus is just `{mat, floor}`; at `T = 2` it is flat and the nucleus grows to `{mat, floor, sofa, roof}`. If you filtered first and applied temperature afterwards, the candidate set would be fixed by the `T = 1` distribution, and raising `T` could never bring back tokens that were already cut. Logit penalties and masks (for example constrained decoding) also come **before** temperature.
+- **Staff Level Improvements:** Real implementations usually apply temperature, top-k and top-p as a chain of transformations on the logits (setting removed tokens to −∞) and run one softmax at the end, so the "renormalization" step happens automatically. Top-p still needs the probabilities internally to compute the cumulative sum. Details vary between engines (for example whether the filters see temperature-scaled or raw logits), so when results matter, check the engine's documented order.
+
+#### 5. A tool-calling agent must emit valid JSON. How can decoding settings and constrained decoding help, and what do they still *not* guarantee?
+
+- **My Answer:** Set the logits of every token that would break the grammar to −∞ before softmax.
+- **Improvements:** Correct, and this is the core mechanism of constrained decoding. The question had three parts and the answer covers one. **Decoding settings:** low temperature or greedy decoding lowers the chance of sampling an unlikely token that breaks the format, but on its own it never *guarantees* valid output. **Constrained decoding:** the engine tracks where the output is in the grammar, works out which tokens are allowed next, and masks the rest to −∞, so a syntactically invalid token has probability exactly 0. **What it does not guarantee:** the JSON being *correct*. The model can still choose the wrong tool, wrong argument values or a path that does not exist, because the grammar only checks syntax. Output cut off by the max-token limit can still be incomplete JSON. And forcing the model away from the token it would have preferred can lower answer quality. The harness must still validate results and handle retries (Lesson 1.1).
+- **Staff Level Improvements:** Grammars work on characters but the model emits multi-character tokens, so the engine has to handle tokens that cross grammar boundaries, and computing the allowed-token mask over a 128k vocabulary at every step is costly; engines precompute and cache masks per grammar state (libraries such as Outlines and XGrammar, and llama.cpp grammars, do this). Constraining the whole output can hurt reasoning, so a common pattern is to let the model write free-text reasoning first and constrain only the final structured part. Combined with per-step reliability compounding across an agent run (0.99⁵⁰ ≈ 60%), cutting the format-failure rate to zero removes one whole class of errors from the harness.
