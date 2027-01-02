@@ -17,6 +17,7 @@
 - [Lesson 1.5 - Inside the Transformer Block](#lesson-15---inside-the-transformer-block)
 - [Lesson 1.6 - Self-Attention: Q, K, V and Causal Masking](#lesson-16---self-attention-q-k-v-and-causal-masking)
 - [Lesson 1.7 - From Logits to the Next Token](#lesson-17---from-logits-to-the-next-token)
+- [Module 1 - Interview Wrap-up](#module-1---interview-wrap-up)
 
 ## The Big Picture
 
@@ -1049,3 +1050,160 @@ Every new token needs one full pass through all layers. Each pass reads all the 
 - **My Answer:** Set the logits of every token that would break the grammar to −∞ before softmax.
 - **Improvements:** Correct, and this is the core mechanism of constrained decoding. The question had three parts and the answer covers one. **Decoding settings:** low temperature or greedy decoding lowers the chance of sampling an unlikely token that breaks the format, but on its own it never *guarantees* valid output. **Constrained decoding:** the engine tracks where the output is in the grammar, works out which tokens are allowed next, and masks the rest to −∞, so a syntactically invalid token has probability exactly 0. **What it does not guarantee:** the JSON being *correct*. The model can still choose the wrong tool, wrong argument values or a path that does not exist, because the grammar only checks syntax. Output cut off by the max-token limit can still be incomplete JSON. And forcing the model away from the token it would have preferred can lower answer quality. The harness must still validate results and handle retries (Lesson 1.1).
 - **Staff Level Improvements:** Grammars work on characters but the model emits multi-character tokens, so the engine has to handle tokens that cross grammar boundaries, and computing the allowed-token mask over a 128k vocabulary at every step is costly; engines precompute and cache masks per grammar state (libraries such as Outlines and XGrammar, and llama.cpp grammars, do this). Constraining the whole output can hurt reasoning, so a common pattern is to let the model write free-text reasoning first and constrain only the final structured part. Combined with per-step reliability compounding across an agent run (0.99⁵⁰ ≈ 60%), cutting the format-failure rate to zero removes one whole class of errors from the harness.
+
+---
+
+## Module 1 - Interview Wrap-up
+
+Six interview-style questions that pull Lessons 1.1 to 1.7 together: explain, walk through, calculate, diagnose, and reason about trade-offs. The Staff Level Improvements preview Module 2 (inference) and Module 3 (agents) where that helps.
+
+### Interview Questions
+
+#### 1. Explain self-attention and Q/K/V to an engineer who knows databases but not ML. Cover what each of Q, K and V is for, the shapes involved, why we scale, and what the causal mask does.
+
+- **My Answer:** Attention is the mechanism that allows tokens in the prompt/message to learn which other tokens are important and provide the relevant context to the model and help it predict the next appropriate token. We call it self-attention because everything that is required is inferred from the input itself. From the input token, we derive three matrices Q, K and V. Each of these matrices have their own responsibility (Q = What the token is searching for, K = What the token offers for matching, V = What the token offers if matched). From a DB perspective you can think of them as read optimized materialized views derived from a DB table.
+
+  If the input X is of shape [T, d_model] then we have three learned matrics W_Q, W_K, W_V each of size [d_model, d_model]. We do a dot product to help generate the corresponding Q, K and V matrices of size [T, d_model]. This shape is for a single wide head. The projection matrices can be segmented or we can still do on matrix operation to generate the Q/K/V matrices at per head level if we are using multi-head attention.
+
+  We scale the values so that softmax does not behave badly during training. The causual mask helps a token i, only look at information from earlier tokens
+- **Improvements:** The roles of Q, K and V, the fused single-wide-head shape `[T, d_model]`, the note that the projections can be split per head, and the one-line purpose of the scale and the mask are all right. Five things to fix or add:
+  1. **The central step is missing.** The answer defines the three ingredients but never says what attention does with them. The steps are: scores = `Q · Kᵀ` (`[T, T]`, every query against every key), divide by `√d_head`, add the causal mask, softmax each row into weights that sum to 1, then output = weights · `V`. Each token's output is a weighted blend of value vectors. The heads are then concatenated and mixed by `W_O`. An interviewer's next question would be "and then?".
+  2. **The database analogy is close but loose.** A materialized view is a precomputed copy that returns exact rows. Q, K and V are recomputed from `X` on every forward pass using learned projections, and the lookup is *soft*: the query is compared with every key, and the result is a weighted average of all the values, not one row. A closer picture: Q is the search query, K is the index key of each row, V is the row payload, and softmax turns match scores into relevance weights.
+  3. **"Self" is more specific than "inferred from the input".** It means Q, K and V are all computed from the *same* sequence `X`. In cross-attention (encoder-decoder models), Q comes from one sequence and K and V from another.
+  4. **Scaling.** "Softmax does not behave badly" is the right instinct, but say why: dot products of `d_head`-dimensional vectors grow like `√d_head`, large scores push softmax toward one-hot, and a one-hot softmax has almost no gradient, so learning stalls. Dividing by `√d_head` keeps the scores at a stable size (Lesson 1.6).
+  5. **Causal mask.** Token *i* sees tokens 1 to *i*, including itself. Mechanically, entries above the diagonal of the score matrix are set to −∞ before softmax, so their weights are exactly 0 and each row still sums to 1. The reason is that training on whole sequences in parallel must behave like left-to-right generation.
+- **Staff Level Improvements:** A 30-second version you can say out loud:
+
+  > Each token's vector is projected three ways: a query (what I am looking for), a key (what I offer for matching) and a value (what I hand over if chosen). Every query is dotted with every key to give a `[T, T]` score matrix, divided by `√d_head` so softmax does not saturate, masked so a token only sees itself and earlier tokens, and softmaxed into weights. Each token's output is the weighted sum of the value vectors. Several heads do this in parallel on slices of the vector, and `W_O` mixes their results.
+
+  Then add the cost: the score matrix is `T × T` per head, so attention compute and memory grow with the square of the context length. FlashAttention computes the same result without writing the full `[T, T]` matrix to GPU memory, and GQA shares K and V across groups of query heads to shrink the KV cache (both Module 2).
+
+#### 2. A user sends `The cat sat` to a decoder-only model. Walk through everything that happens until the next token is chosen. Name each stage and the shape of the data, and separate what runs once from what repeats.
+
+- **My Answer:** At a high-level, we decide a few architectural choices like the number of transformer blocks and the vector embedding dimension (d_model)
+
+  During the training phase, we need to first come up with the model parameters. This depends on each block's sub-layers
+
+  1. Self-Attention - You need to learn W_Q, W_K, W_V
+  2. Feed-Forward Neural Network - Provides non-linearity through weight matrices W1 and W2
+
+  We first convert the input into token IDs and use the pre-learnt embedding matrix to get the vector representation for each token [1, d_model]. We then either encode positional information or skip if using techniques like RoPE and send the input through the transformer layers. Because of the need to perform residual addition the input and output for each block and sub-layer is essentially the same - It takes a [T, d_model] matrix as input and emits a [T, d_model] matrix as output.
+
+  During inference, we try to predict the next token. The model's weights do not change in this phase. We keep trying to predict the next token until we hit the context window limit or the stop token is reached. In this case, we send the same [T, d_model] input through the model but only use the scores from the last row as that is the row that helps predict the next token. In this case, we take the output from the last block, go through another round of normalization and use the unembedding matrix [d_model, vocab_size] to emit the output matrix [T, vocab_size]. Based on the output strategy (Greedy or sampling) the output token is emitted and the process repeats again
+- **Improvements:** The generation half is mostly right: a token-ID lookup into the embedding matrix, `[T, d_model]` in and out of every block (which is what makes residual addition possible), a final norm, the unembedding matrix `[d_model, vocab_size]`, using only the last row, a greedy-or-sampling choice, and a loop. Six things to fix or add:
+  1. **Answer the question asked.** The first half of the answer describes training (choosing `d_model`, learning `W_Q/K/V`). The question was about one request through an already-trained model, where no weights change. Lead with the inference path.
+  2. **RoPE does not skip position.** It applies position differently: instead of adding a position vector to the embedding, it rotates Q and K inside every attention layer (Lesson 1.3 and the RoPE note in Lesson 1.6). Either way, the model receives position information.
+  3. **Block internals.** Each block is norm → attention → add → norm → FFN → add (pre-norm, Lesson 1.5). Attention also has `W_O`, and modern FFNs such as SwiGLU use three matrices rather than two.
+  4. **"The same input each time" is the key thing to separate.** The prompt goes through once as a full `[T, d_model]` matrix (**prefill**), which fills the KV cache. After that, each step pushes only the *new* token's row `[1, d_model]` through the blocks (**decode**), reading the earlier tokens' K and V from the cache. Only the last row of logits is computed.
+  5. **The step from logits to a token is missing.** The chain is logits → penalties/masks → ÷ temperature → softmax → top-k/top-p → renormalize → sample (Lesson 1.7). "Greedy or sampling" is the last choice in that chain, not all of it.
+  6. **Stop conditions.** The context window is the model's hard limit, but generation usually stops earlier: the end-of-sequence token, a stop sequence, or the caller's `max_tokens`.
+- **Staff Level Improvements:** A complete answer names the shape at each stage and separates what runs once from what repeats (`T = 3` for `The cat sat` in the Lesson 1.6 example):
+
+  | Stage | Shape | When |
+  | :--- | :--- | :--- |
+  | Tokenize | `[T]` token IDs | once per prompt |
+  | Embedding lookup (plus position, unless RoPE) | `[T, d_model]` | once per prompt |
+  | N blocks, whole prompt (fills the KV cache) | `[T, d_model]` | once per prompt (**prefill**) |
+  | N blocks, new token only | `[1, d_model]` | every step (**decode**) |
+  | Final norm + unembedding, last row only | `[1, vocab_size]` | every step |
+  | Temperature, softmax, top-k/top-p, sample | one token ID | every step |
+  | Detokenize and stream | text | every step |
+
+  Prefill and decode behave very differently. Prefill is compute-heavy and sets the **time to first token**. Decode is memory-bandwidth-bound and sets the **per-token latency** (Module 2). Also, the tokenizer is part of the model: the same text gives different IDs under a different tokenizer, so a harness must use the model's own tokenizer when it budgets context or cost.
+
+#### 3. Assume a Llama-3-8B-like model: `d_model = 4096`, 32 layers, `vocab = 128,256`. (a) How many parameters are in the embedding matrix? (b) How many attention weights are in one block with standard multi-head attention? (c) How much memory do 8B parameters take in BF16, and why is that only a lower bound for serving?
+
+- **My Answer:** 3a - Each embedding matrix has size [4096 x 4096]
+
+  3b - Not sure
+
+  3c - Not sure
+- **Improvements:**
+  - **3a.** The embedding matrix has one row per vocabulary token, so it is `[vocab_size, d_model] = [128,256, 4,096]`: 128,256 × 4,096 = **525,336,576 ≈ 525M** parameters. `[4096, 4096]` is the shape of an attention projection such as `W_Q` or `W_O` (`d_model × d_model`), not of the embedding. Token ID *i* simply selects row *i* (Lesson 1.3 shows the same layout with a 50,000-token example).
+  - **3b.** With standard multi-head attention, each of `W_Q`, `W_K`, `W_V`, `W_O` is `[4096, 4096]` = 16,777,216 numbers. Four of them give 4 × 4096² = **67,108,864 ≈ 67.1M** per block, or about 2.15B across 32 layers. The rule of thumb to remember is **attention ≈ 4 · d_model² parameters per block** (Lesson 1.5 has the same count).
+  - **3c.** Memory = parameters × bytes per parameter. BF16 takes 2 bytes, so 8B × 2 = **16 GB** for the weights alone:
+
+    | Precision | Bytes per parameter | 8B-parameter model |
+    | :--- | ---: | ---: |
+    | FP32 | 4 | 32 GB |
+    | BF16 / FP16 | 2 | 16 GB |
+    | FP8 / INT8 | 1 | 8 GB |
+    | INT4 | 0.5 | about 4 GB plus scaling overhead |
+
+    It is only a lower bound because serving also needs the **KV cache** (it grows with every token of every concurrent request), activation workspace, framework and CUDA overhead, and headroom for memory fragmentation. 16 GB of weights do not fit on a 16 GB GPU at all, and on a 24 GB GPU they leave well under 8 GB for everything else.
+- **Staff Level Improvements:** Knowing where the parameters live tells you where to optimize. Using Llama 3 8B's published configuration (32 query heads, 8 KV heads, head size 128, SwiGLU FFN with intermediate size 14,336, separate unembedding matrix):
+
+  | Part | Calculation | Parameters | Share |
+  | :--- | :--- | ---: | ---: |
+  | Embedding + unembedding | 2 × 128,256 × 4,096 | 1.05B | about 13% |
+  | Attention (GQA) | 32 × 41.9M | 1.34B | about 17% |
+  | FFN (SwiGLU) | 32 × 3 × 4,096 × 14,336 | 5.64B | about 70% |
+  | **Total** | | **about 8.03B** | |
+
+  - The real model uses **GQA**, so `W_K` and `W_V` are `[4096, 1024]` and attention costs 41.9M per block, not the 67.1M of full multi-head attention. The FFN holds about 70% of all parameters.
+  - **KV cache size** (Module 2): per token, 2 (K and V) × 8 KV heads × 128 × 2 bytes × 32 layers = 131,072 bytes = **128 KiB**. An 8k-token context is about **1 GiB per sequence**, and 32 concurrent requests need about 32 GiB, more than the weights. With full multi-head attention it would be 4 times larger, which is why GQA exists.
+  - **Training** needs far more than serving: a common rule of thumb for mixed-precision training with Adam is about 16 bytes per parameter (weights, gradients, FP32 master copy, two Adam moments), so about 128 GB for 8B parameters before activations (Module 7).
+
+#### 4. A model writes solid code but gets "how many r's are in strawberry" wrong, and it is slower and costlier on some non-English text. What is the common cause? What would you tell a team building on this model?
+
+- **My Answer:** Not sure
+- **Improvements:** The common cause is **tokenization** (Lesson 1.2). The model never sees characters. It sees token IDs, and each ID stands for a subword chunk chosen by BPE. Two consequences follow:
+  - **Letter-level tasks are indirect.** "strawberry" reaches the model as a few subword chunks (the exact split depends on the tokenizer), not as ten letters. To count the r's, the model has to recall the spelling of each chunk from its training data. That is unreliable, and it is a limit of the input representation, not a lack of reasoning ability.
+  - **Some languages cost more.** BPE merges are learned from the training text, which is mostly English and code. Text in other languages is split into more and smaller pieces, so the same content takes more tokens. More tokens means a higher bill (priced per token), slower output (one decode step per token), and a faster-filling context window. Each token also carries less meaning, which often hurts quality.
+- **Staff Level Improvements:** This is a classic example of separating a model limit from a harness fix:
+  - **For character-level work, give the model a tool** (for example code execution, `s.count("r")`) instead of hoping it spells correctly.
+  - **Measure, do not guess.** Tokenize your real traffic with the model's own tokenizer and record tokens per request for each language. Budget context, latency and cost from those numbers, not from word counts. Use the wrong tokenizer and your truncation and rate-limit math will be off.
+  - **Vocabulary size is a trade-off.** A larger vocabulary makes sequences shorter (fewer decode steps, cheaper attention) but makes the embedding and unembedding matrices bigger (Question 3a). Llama 3 moved from a 32k to a 128k vocabulary largely to improve this.
+  - **Evaluate per language.** Quality, cost and latency can all differ between languages, so report each separately (Module 6).
+
+#### 5. Your agent harness sometimes receives malformed JSON tool calls. List the possible causes on the model and decoding side. For each one, say what the harness can do, and which fixes guarantee valid output and which only reduce the rate.
+
+- **My Answer:** Not sure
+- **Improvements:** Treat it as a diagnosis: find which layer failed, then pick the fix that belongs to that layer (Lesson 1.7, "Why this matters for agents").
+
+  | Cause | What it looks like | Harness response | Effect |
+  | :--- | :--- | :--- | :--- |
+  | Truncation | `max_tokens` is hit mid-object, so the closing `}` is missing | Check the stop reason, never parse a truncated reply, raise the limit or continue, retry | Detection is certain, but avoiding it needs enough token budget |
+  | Sampling noise | A stray token lands in a structural position (high temperature, wide top-p) | Temperature 0 or low, and a tighter top-p for tool calls | Reduces the rate |
+  | Format drift | Markdown fences, prose before the JSON, trailing commas, wrong field names, confusion in a long messy context | A clear schema with examples, prefill the reply with `{`, tolerant extraction, JSON Schema validation, retry with the error message, fine-tune on tool-call data (Module 7) | Reduces the rate |
+  | Nothing enforces the grammar | Any token can be chosen at every step | **Constrained decoding** or a structured-output mode: illegal tokens get logit −∞ | **Guarantees** valid syntax (and schema conformance if the schema is compiled into the grammar) |
+
+  Two things no option guarantees. First, constrained decoding can still be cut off by `max_tokens`. Second, valid JSON is not correct JSON: the model can call the wrong tool, pass a wrong argument or invent an ID.
+- **Staff Level Improvements:**
+  - **Separate two guarantees.** "The model always emits valid output" is only possible with constrained decoding. "An invalid call is never executed" is always possible: validate against the schema before running anything and **fail closed**. Agents should have at least the second one.
+  - **Retries are not independent.** The same prompt tends to fail the same way, so feed the validation error back, cap the number of retries, and have a fallback (for example, ask the user or stop).
+  - **Failures compound over a run.** At 99% validity per step, a 50-step run succeeds about 60% of the time; at 95%, about 8% (Lesson 1.7). Track the malformed-call rate as a metric, and log the raw output and the stop reason so you can tell truncation from drift from noise.
+  - **Where to run it:** hosted APIs expose structured-output modes, and self-hosted engines such as vLLM support grammar-guided decoding. Constraining adds some per-step overhead, so measure it (Module 2).
+
+#### 6. Why can training process all tokens of a sequence in parallel while generation must go one token at a time? What does that imply for inference cost, and what limits decode speed?
+
+- **My Answer:** Training can process all sequences in parallel because the input contains multiple tokens and each token only depends on the one before it. Through causual masking we can process the matrix and generate everything that is needed. For prediction, only the last row can help generate the new token because only its output logit is used to determine the next token. The new token gets appended to the sequence and then a new token can get generated making the process sequential.
+- **Improvements:** The last two sentences are the right idea for generation: each new token is an input to the next step, so the steps must run in order. Three things to fix or add:
+  1. **Each token depends on all earlier tokens, not only the one before it.** The causal mask allows attention to every position up to and including the current one.
+  2. **The real reason training is parallel is that the answers are already known.** In training, the full true sequence exists in advance (this is called *teacher forcing*). Every position's input is available at once, the causal mask stops position *i* from seeing the future, and each row of logits is compared with the known next token, giving `T` loss terms from one pass (Lesson 1.7). In generation, the next token does not exist until it is sampled, so step *t + 1* cannot start before step *t* finishes.
+  3. **The cost and bottleneck part was not answered.** See the Staff Level Improvements below.
+- **Staff Level Improvements:** Decode is **memory-bandwidth-bound**, not compute-bound. Every decode step must read all the model weights from GPU memory to produce one token for one request (Module 2 covers this in depth):
+
+  | | Prefill | Decode |
+  | :--- | :--- | :--- |
+  | Tokens per pass | all `T` prompt tokens | 1 per sequence |
+  | Each weight is used | for many tokens | for about one token |
+  | Bottleneck | compute | memory bandwidth |
+  | What users feel | time to first token | tokens per second |
+
+  - **Rough numbers** (H100-class GPU, about 3.35 TB/s of memory bandwidth): reading 16 GB of BF16 weights takes about 4.8 ms, so one stream cannot exceed about 200 tokens per second, even before counting the KV cache reads. The compute per token is only about 16 GFLOPs, a tiny fraction of the GPU's roughly 1,000 TFLOPs, so at batch size 1 the GPU mostly waits for memory.
+  - **What follows:** batching many requests shares one read of the weights across all of them (the main throughput lever); quantization shrinks the bytes to read; speculative decoding lets a large model verify several drafted tokens in one pass, using several rows of logits (Lesson 1.7); the KV cache avoids recomputing K and V for earlier tokens, which is valid only because of the causal mask (Lesson 1.6).
+  - **Pricing:** this asymmetry is one reason APIs usually charge more per output token than per input token.
+
+### Module 1 Scorecard
+
+| Question | Topic | Result | Revisit |
+| :--- | :--- | :--- | :--- |
+| 1 | Attention and Q/K/V | Partial: roles, shapes and mask are right; the `Q·Kᵀ` → softmax → `·V` step is missing | Lesson 1.6 |
+| 2 | One token end to end | Partial: the output path is right; RoPE is misstated, and prefill vs decode and the sampling chain are missing | Lessons 1.3, 1.5, 1.7 |
+| 3 | Parameter and memory arithmetic | Gap: embedding shape, attention size and memory math | Lessons 1.3 and 1.5 |
+| 4 | Tokenization in practice | Gap | Lesson 1.2 |
+| 5 | Model limit vs harness fix | Gap: you already know the grammar-mask idea from Lesson 1.7 Q5; this question applies it to a harness | Lesson 1.7 |
+| 6 | Training vs generation | Partial: the sequential dependency is right; the cost and bottleneck part was not covered | Module 2 |
+
+**Carry into Module 2:** the parameter and byte arithmetic (`params × bytes`, KV cache per token), the prefill vs decode split, and why decode is limited by memory bandwidth rather than compute.
